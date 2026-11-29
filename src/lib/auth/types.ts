@@ -1,3 +1,5 @@
+import type { PlatformRole } from "@/lib/saas-types";
+
 export type AuthProviderKind = "guest" | "firebase";
 
 export type AuthStatus = "guest" | "loading" | "authenticated";
@@ -7,6 +9,8 @@ export interface AuthUser {
   email: string | null;
   displayName: string | null;
   photoURL: string | null;
+  emailVerified: boolean;
+  platformRole: PlatformRole;
   isAnonymous: boolean;
   provider: AuthProviderKind;
 }
@@ -26,5 +30,8 @@ export interface AuthProviderAdapter {
   signInWithEmail(credentials: EmailPasswordCredentials): Promise<AuthUser>;
   signUpWithEmail(credentials: EmailPasswordCredentials): Promise<AuthUser>;
   signInWithGoogle(): Promise<AuthUser>;
+  sendEmailVerification(): Promise<void>;
+  reloadUser(): Promise<AuthUser>;
+  sendPasswordReset(email: string): Promise<void>;
   signOut(): Promise<AuthUser>;
 }

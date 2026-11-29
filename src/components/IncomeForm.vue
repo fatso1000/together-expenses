@@ -40,7 +40,7 @@
         />
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      <div v-if="!isLegacyDeposit" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div class="flex flex-col gap-1.5">
           <label for="income-source" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
             {{ t("plan.incomeSource") }}
@@ -133,10 +133,13 @@ import Message from "primevue/message";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { formatIsoDate, parseIsoDate, parseMoney, today } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
-import type { IncomeEntry, IncomeSource } from "@/lib/types";
+import type { IncomeEntry, IncomeSource, SavingsRecord } from "@/lib/types";
 
 const props = defineProps<{
-  existing?: IncomeEntry;
+  // A legacy savings deposit has no `source`; it is edited in place so older
+  // data keeps its original shape.
+  existing?: IncomeEntry | SavingsRecord;
+  defaultAccountId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -149,9 +152,26 @@ const { t } = useI18n();
 const amountText = shallowRef(
   props.existing ? (props.existing.amount / 100).toFixed(2) : "",
 );
-const source = shallowRef<IncomeSource>(props.existing?.source ?? "salary");
+const existingIncome = computed<IncomeEntry | undefined>(() =>
+  props.existing && "source" in props.existing ? props.existing : undefined,
+);
+const existingDeposit = computed<SavingsRecord | undefined>(() =>
+  props.existing && !("source" in props.existing) ? props.existing : undefined,
+);
+const isLegacyDeposit = computed(() => Boolean(existingDeposit.value));
+
+function resolveDefaultAccountId(): string {
+  const requested = props.defaultAccountId;
+  const isKnownAccount = store.activeAccountsList.some(
+    (acc) => acc.id === requested,
+  );
+  if (requested && isKnownAccount) return requested;
+  return store.activeAccountsList[0]?.id ?? "nz";
+}
+
+const source = shallowRef<IncomeSource>(existingIncome.value?.source ?? "salary");
 const accountId = shallowRef<string>(
-  props.existing?.accountId ?? store.activeAccountsList[0]?.id ?? "nz",
+  existingIncome.value?.accountId ?? resolveDefaultAccountId(),
 );
 const selectedDate = shallowRef<Date | null>(
   parseIsoDate(props.existing?.date ?? today()),
@@ -186,6 +206,18 @@ async function submit() {
   try {
     const amount = parseMoney(amountText.value);
     const date = formatIsoDate(selectedDate.value) || today();
+
+    if (existingDeposit.value) {
+      await store.saveSavingsRecord({
+        ...existingDeposit.value,
+        amount,
+        date,
+        note: note.value.trim(),
+      });
+      emit("close");
+      return;
+    }
+
     await store.saveIncome(
       {
         amount,
@@ -195,7 +227,7 @@ async function submit() {
         date,
         note: note.value.trim(),
       },
-      props.existing,
+      existingIncome.value,
     );
     emit("close");
   } catch (reason) {

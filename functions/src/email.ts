@@ -1,0 +1,162 @@
+import { getFirestore } from "firebase-admin/firestore";
+import { defineSecret } from "firebase-functions/params";
+
+export const RESEND_API_KEY = defineSecret("RESEND_API_KEY");
+export const EMAIL_FROM_ADDRESS =
+  process.env.EMAIL_FROM_ADDRESS || "Together App <billing@togetherapp.co.nz>";
+
+export type EmailTemplate =
+  | "monthly_invoice"
+  | "overdue_warning"
+  | "store_alert"
+  | "team_invite"
+  | "payment_receipt"
+  | "support_ticket";
+
+export interface DispatchEmailInput {
+  workspaceId?: string;
+  workspaceName?: string;
+  to: string[];
+  subject: string;
+  template: EmailTemplate;
+  data?: Record<string, unknown>;
+  sentByUid?: string;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatNzd(cents: unknown): string {
+  const num = typeof cents === "number" ? cents : 0;
+  return `$${(num / 100).toFixed(2)} NZD`;
+}
+
+export function renderEmailHtml(
+  template: EmailTemplate,
+  subject: string,
+  data: Record<string, unknown> = {},
+): string {
+  let body = "";
+
+  if (template === "monthly_invoice") {
+    const inv = (data.invoice ?? {}) as Record<string, unknown>;
+    const bank = (data.bank ?? {}) as Record<string, unknown>;
+    const lines = Array.isArray(inv.lineItems) ? inv.lineItems : [];
+    const rows = lines
+      .map((line: Record<string, unknown>) => {
+        return `<tr><td style="padding:8px 0;border-bottom:1px solid #e5e7eb;">${escapeHtml(line.description)}</td><td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:600;">${formatNzd(line.totalCents)}</td></tr>`;
+      })
+      .join("");
+    body = `
+      <p>Hi ${escapeHtml(inv.workspaceName || "Team")},</p>
+      <p>Here is your monthly usage invoice <strong>${escapeHtml(inv.invoiceNumber)}</strong> for period <strong>${escapeHtml(inv.period)}</strong>.</p>
+      <table style="width:100%;border-collapse:collapse;margin:16px 0;">${rows}</table>
+      <p style="font-size:16px;font-weight:700;">Total Due: ${formatNzd(inv.totalCents)} (incl. 15% GST) — Due by ${escapeHtml(inv.dueDate)}</p>
+      <div style="background:#f3f4f6;padding:12px 16px;border-radius:8px;margin-top:16px;font-size:13px;">
+        <strong>Bank Transfer Details:</strong><br/>
+        Account: ${escapeHtml(bank.bankAccountName || "Together Business NZ")}<br/>
+        Number: <code>${escapeHtml(bank.bankAccountNumber || "")}</code><br/>
+        Reference: <code>${escapeHtml(inv.invoiceNumber || "")}</code>
+      </div>
+    `;
+  } else if (template === "payment_receipt") {
+    body = `
+      <p>Thank you! We have recorded your payment for <strong>${escapeHtml(data.workspaceName)}</strong>.</p>
+      <ul>
+        <li><strong>Invoice:</strong> ${escapeHtml(data.invoiceNumber)}</li>
+        <li><strong>Amount:</strong> ${formatNzd(data.amountCents)}</li>
+        <li><strong>Method:</strong> ${escapeHtml(data.paymentMethod)}</li>
+        ${data.paymentReference ? `<li><strong>Reference:</strong> ${escapeHtml(data.paymentReference)}</li>` : ""}
+      </ul>
+      <p>Your store account is active and up to date.</p>
+    `;
+  } else if (template === "team_invite") {
+    body = `
+      <p>You have been invited by <strong>${escapeHtml(data.invitedBy)}</strong> to join <strong>${escapeHtml(data.workspaceName)}</strong> as <strong>${escapeHtml(data.role)}</strong>.</p>
+      <p><a href="${escapeHtml(data.appUrl || "https://expenses-tracker-fec08.web.app")}" style="display:inline-block;padding:10px 18px;background:#10b981;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Open Together App</a></p>
+      <p style="font-size:12px;color:#6b7280;">Sign in or register using this email address to accept your invite.</p>
+    `;
+  } else if (template === "overdue_warning") {
+    body = `
+      <p style="color:#b91c1c;font-weight:700;">Payment Overdue Notice</p>
+      <p>${escapeHtml(data.message || "Your monthly app usage invoice is overdue. Please arrange payment to avoid temporary read-only mode.")}</p>
+    `;
+  } else {
+    body = `<p>${escapeHtml(data.message || subject)}</p>`;
+  }
+
+  return `<!doctype html>
+  <html>
+    <body style="font-family:system-ui,-apple-system,sans-serif;color:#111827;line-height:1.5;max-width:600px;margin:0 auto;padding:24px;">
+      <h2 style="margin:0 0 16px;color:#065f46;">${escapeHtml(subject)}</h2>
+      ${body}
+      <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;"/>
+      <p style="font-size:12px;color:#6b7280;">Sent by Together Business Platform</p>
+    </body>
+  </html>`;
+}
+
+export async function dispatchResendEmail(
+  input: DispatchEmailInput,
+): Promise<{ id?: string; status: "sent" | "failed"; error?: string }> {
+  const db = getFirestore();
+  const apiKey = RESEND_API_KEY.value();
+  const recipients = [...new Set(input.to.map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (!recipients.length) {
+    return { status: "failed", error: "No recipients provided." };
+  }
+
+  const html = renderEmailHtml(input.template, input.subject, input.data);
+  let status: "sent" | "failed" = "sent";
+  let providerId: string | undefined;
+  let errorMsg: string | undefined;
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        from: EMAIL_FROM_ADDRESS,
+        to: recipients,
+        subject: input.subject,
+        html,
+      }),
+    });
+
+    if (!res.ok) {
+      status = "failed";
+      errorMsg = `Resend HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
+    } else {
+      const parsed = (await res.json()) as { id?: string };
+      providerId = parsed.id;
+    }
+  } catch (err) {
+    status = "failed";
+    errorMsg = err instanceof Error ? err.message : "Network error sending email";
+  }
+
+  const logId = crypto.randomUUID();
+  await db.collection("platform").doc("emailLogs").collection("entries").doc(logId).set({
+    id: logId,
+    workspaceId: input.workspaceId ?? null,
+    workspaceName: input.workspaceName ?? null,
+    to: recipients,
+    subject: input.subject,
+    template: input.template,
+    status,
+    ...(providerId ? { providerId } : {}),
+    ...(errorMsg ? { error: errorMsg } : {}),
+    ...(input.sentByUid ? { sentByUid: input.sentByUid } : {}),
+    createdAt: Date.now(),
+  });
+
+  return { id: providerId, status, error: errorMsg };
+}

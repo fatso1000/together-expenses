@@ -204,6 +204,26 @@
           {{ accountError }}
         </Message>
 
+        <div v-if="!editingAccount" class="space-y-1.5">
+          <span class="block text-[11px] font-semibold uppercase tracking-wider text-muted">
+            {{ t("business.accounts.quickPresets") }}
+          </span>
+          <div class="flex flex-wrap gap-1.5">
+            <Button
+              v-for="preset in BUSINESS_ACCOUNT_PRESETS"
+              :key="preset.id"
+              type="button"
+              severity="secondary"
+              variant="outlined"
+              size="small"
+              class="text-xs! py-1! px-2.5!"
+              @click="applyAccountPreset(preset)"
+            >
+              + {{ t(preset.nameKey) }}
+            </Button>
+          </div>
+        </div>
+
         <div class="flex flex-col gap-1.5">
           <label for="acc-name" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
             {{ t("business.accounts.accountName") }}
@@ -264,6 +284,10 @@ import Tag from "primevue/tag";
 import ToggleSwitch from "primevue/toggleswitch";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { BUSINESS_TYPE_PRESETS } from "@/lib/modes";
+import {
+  BUSINESS_ACCOUNT_PRESETS,
+  type BusinessAccountPreset,
+} from "@/lib/business-presets";
 import { getAllRegionTemplates, type RegionCode } from "@/lib/regions";
 import { money, parseOptionalMoney } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
@@ -337,6 +361,11 @@ function openAddAccount() {
   accInitialText.value = "0.00";
   accountError.value = "";
   accountDrawerOpen.value = true;
+}
+
+function applyAccountPreset(preset: BusinessAccountPreset) {
+  accName.value = t(preset.nameKey);
+  accKind.value = preset.kind;
 }
 
 function openEditAccount(account: WorkspaceAccount) {

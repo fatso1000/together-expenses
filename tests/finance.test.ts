@@ -189,6 +189,22 @@ test("calculateAccountBalances tracks global spend and nz salary savings", () =>
   assert.equal(result.totalMoney, 1297500);   // 980,000 + 317,500
 });
 
+test("calculateAccountBalances credits income entries to their account alongside legacy deposits", () => {
+  const accounts = { globalInitialNZD: 100000, nzInitialNZD: 0 };
+  const savings = [{ id: "s1", amount: 50000, date: "2026-10-10", createdAt: 1 }];
+  const incomes = [
+    { amount: 30000, currency: "NZD" as const, accountId: "nz" },
+    { amount: 20000, currency: "NZD" as const, accountId: "global" },
+    { amount: 99900, currency: "USD" as const, accountId: "nz" },
+  ];
+
+  const result = calculateAccountBalances(accounts, [], savings, incomes);
+  assert.equal(result.totalIncomes, 50000); // USD income ignored
+  assert.equal(result.globalBalance, 120000); // 100,000 + 20,000
+  assert.equal(result.nzBalance, 80000); // 50,000 deposit + 30,000 income
+  assert.equal(result.totalMoney, 200000);
+});
+
 test("compareSpendWithInitial detects if user spent more or less than initial global money", () => {
   const initial = 500000; // $5,000.00
 

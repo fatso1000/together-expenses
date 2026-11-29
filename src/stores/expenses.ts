@@ -47,6 +47,9 @@ import {
   calculateSafeToSpend,
   calculateRunwayMonths,
   totalIncome,
+  buildIncomeLog,
+  combineCreditsForReports,
+  type IncomeLogItem,
 } from "@/lib/finance-personal";
 import {
   calculateBusinessAccountBalances,
@@ -81,6 +84,8 @@ import type { CloudDatabase } from "@/lib/cloud";
 import { newSyncKey, validSyncKey } from "@/lib/encryption";
 import { useRates } from "@/stores/rates";
 import { useUiPreferences } from "@/stores/ui-preferences";
+import { useWorkspace } from "@/stores/workspace";
+import { useAuth } from "@/stores/auth";
 import { t } from "@/lib/i18n";
 import { findProduct, productId } from "@/lib/products";
 import { itemsTotal } from "@/lib/purchases";
@@ -118,6 +123,8 @@ export const useExpenses = defineStore("expenses", () => {
   const data = ref<AppData>(emptyData());
   const rates = useRates();
   const uiPrefs = useUiPreferences();
+  const workspace = useWorkspace();
+  const auth = useAuth();
   const syncStatus = shallowRef("This device only");
   const syncBusy = shallowRef(false);
   const syncConnected = shallowRef(false);
@@ -182,8 +189,13 @@ export const useExpenses = defineStore("expenses", () => {
   const currency = shallowRef<Currency>("NZD");
   const editor = shallowRef<Expense | "new" | null>(null);
   const saleEditor = shallowRef<SaleEntry | "new" | null>(null);
-  const incomeEditor = shallowRef<IncomeEntry | "new" | null>(null);
+  const incomeEditor = shallowRef<IncomeEntry | SavingsRecord | "new" | null>(
+    null,
+  );
+  const incomeDefaultAccountId = shallowRef<string | null>(null);
   const dailyCloseOpen = shallowRef(false);
+  const quickPaymentOpen = shallowRef(false);
+  const quickPaymentDirection = shallowRef<"out" | "in">("out");
   const prefillShop = shallowRef("");
   const repeat = shallowRef<Expense | null>(null);
   const entryMode = shallowRef<"quick" | "items" | "receipt">("quick");
@@ -344,6 +356,7 @@ export const useExpenses = defineStore("expenses", () => {
       accounts.value,
       currencyExpenses.value,
       savingsRecords.value,
+      incomes.value,
     ),
   );
   const globalBalance = computed(() => balances.value.globalBalance);
@@ -377,6 +390,12 @@ export const useExpenses = defineStore("expenses", () => {
   );
 
   // Personal Mode: Income, Safe-to-Spend & Runway
+  const incomeLog = computed(() =>
+    buildIncomeLog(incomes.value, savingsRecords.value),
+  );
+  const reportCredits = computed(() =>
+    combineCreditsForReports(incomes.value, savingsRecords.value),
+  );
   const monthIncomes = computed(() =>
     incomes.value.filter((item) => item.date.startsWith(month.value)),
   );
@@ -575,21 +594,51 @@ export const useExpenses = defineStore("expenses", () => {
       syncBusy.value = false;
     }
   }
+  function hydrateFromCloudWorkspace(next: AppData) {
+    data.value = parseBackup(JSON.stringify(next));
+    syncStatus.value = "Cloud workspace synced";
+    showOnboarding.value = false;
+  }
+
+  watch(
+    () => workspace.lastLoadedAppData,
+    (loaded) => {
+      if (loaded && auth.isAuthenticated && workspace.activeWorkspace) {
+        hydrateFromCloudWorkspace(loaded);
+      }
+    },
+  );
+
   let writes: Promise<void> = Promise.resolve();
   async function change(
     update: (current: AppData) => void,
     allowConnecting = false,
   ) {
     const commit = async () => {
+      if (workspace.isWriteBlocked) {
+        throw new Error(
+          workspace.writeBlockedReason || "Write access is currently disabled.",
+        );
+      }
       if (syncBusy.value && !allowConnecting)
         throw new Error("Wait for devices to connect.");
       if (syncKey.value && !cloud)
         throw new Error("Reconnect to your database in Data before saving.");
-      const next = readData(localStorage);
+
+      const usingCloudWorkspace =
+        auth.isAuthenticated && Boolean(workspace.activeWorkspace);
+      const next = usingCloudWorkspace
+        ? parseBackup(JSON.stringify(data.value))
+        : readData(localStorage);
       update(next);
       const validated = parseBackup(JSON.stringify(next));
-      if (cloud) await cloud.save(validated);
-      else {
+      if (usingCloudWorkspace) {
+        await workspace.persistAppDataToCloud(validated);
+        data.value = validated;
+        syncStatus.value = "Cloud workspace synced";
+      } else if (cloud) {
+        await cloud.save(validated);
+      } else {
         writeData(localStorage, validated);
         load();
       }
@@ -868,6 +917,18 @@ export const useExpenses = defineStore("expenses", () => {
     }
 
     markOnboardingCompleted();
+
+    if (auth.isAuthenticated && !auth.needsEmailVerification) {
+      try {
+        await workspace.createNewWorkspaceFromData({
+          initialData: data.value,
+          planId: payload.billingPlanId,
+          billingEmail: payload.billingEmail,
+        });
+      } catch {
+        // Keep local setup intact even if cloud provisioning fails offline
+      }
+    }
 
     if (payload.enableCloudSync) {
       await connectDatabase();
@@ -1573,12 +1634,37 @@ export const useExpenses = defineStore("expenses", () => {
     saleEditor.value = existing ?? "new";
   }
 
-  function openIncome(existing?: IncomeEntry) {
+  function openIncome(
+    existing?: IncomeEntry | SavingsRecord,
+    defaultAccountId?: string,
+  ) {
+    incomeDefaultAccountId.value = defaultAccountId ?? null;
     incomeEditor.value = existing ?? "new";
+  }
+
+  function openIncomeLogItem(item: IncomeLogItem) {
+    const record =
+      item.kind === "income"
+        ? incomes.value.find((entry) => entry.id === item.id)
+        : savingsRecords.value.find((entry) => entry.id === item.id);
+    if (record) openIncome(record);
+  }
+
+  async function removeIncomeLogItem(item: IncomeLogItem) {
+    if (item.kind === "income") {
+      await removeIncome(item.id);
+      return;
+    }
+    await removeSavingsRecord(item.id);
   }
 
   function openDailyClose() {
     dailyCloseOpen.value = true;
+  }
+
+  function openQuickPayment(direction: "out" | "in" = "out") {
+    quickPaymentDirection.value = direction;
+    quickPaymentOpen.value = true;
   }
 
   return {
@@ -1592,6 +1678,8 @@ export const useExpenses = defineStore("expenses", () => {
     accountsList,
     activeAccountsList,
     incomes,
+    incomeLog,
+    reportCredits,
     monthIncomes,
     monthIncomeTotal,
     goals,
@@ -1614,10 +1702,17 @@ export const useExpenses = defineStore("expenses", () => {
     dailyCloses,
     saleEditor,
     incomeEditor,
+    incomeDefaultAccountId,
     dailyCloseOpen,
+    quickPaymentOpen,
+    quickPaymentDirection,
     openSale,
     openIncome,
+    openIncomeLogItem,
+    removeIncomeLogItem,
     openDailyClose,
+    openQuickPayment,
+    hydrateFromCloudWorkspace,
     updateProfile,
     saveWorkspaceAccount,
     removeWorkspaceAccount,

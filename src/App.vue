@@ -124,6 +124,22 @@
           <SidebarFooter>
             <SidebarMenu>
               <SidebarMenuItem>
+                <WorkspaceSwitcher :expanded="isMobile || open" />
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton :is-active="currentTab === '/docs'">
+                  <RouterLink
+                    to="/docs"
+                    :aria-label="t('docs.navTitle')"
+                    :class="{ active: currentTab === '/docs' }"
+                    class="inline-flex w-full min-w-0 items-center gap-2.5 whitespace-nowrap"
+                  >
+                    <BookOpen :size="18" class="shrink-0" />
+                    <span v-if="isMobile || open" class="truncate">{{ t("docs.navTitle") }}</span>
+                  </RouterLink>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <AccountBadge :expanded="isMobile || open" />
               </SidebarMenuItem>
               <SidebarMenuItem>
@@ -219,16 +235,30 @@
               <span class="hidden sm:inline">{{ t("customizer.openButton") }}</span>
             </Button>
             <!-- Icon-only below sm so long page titles are not truncated on phones -->
-            <Button
-              v-if="store.isBusinessMode"
-              class="record-sale rounded-full! px-3! sm:px-3.5! py-2! text-xs! sm:text-sm! font-semibold!"
-              :aria-label="t('business.recordSale')"
-              :title="t('business.recordSale')"
-              @click="store.openSale()"
-            >
-              <Plus :size="17" />
-              <span class="hidden sm:inline">{{ t("business.recordSale") }}</span>
-            </Button>
+            <template v-if="store.isBusinessMode">
+              <Button
+                type="button"
+                severity="secondary"
+                variant="outlined"
+                class="quick-payment-btn rounded-full! px-2.5! sm:px-3! py-2! text-xs! sm:text-sm! font-semibold! inline-flex items-center gap-1.5"
+                :aria-label="t('quickPayment.button')"
+                :title="t('quickPayment.button')"
+                data-testid="header-quick-payment"
+                @click="store.openQuickPayment('out')"
+              >
+                <ArrowLeftRight :size="16" />
+                <span class="hidden sm:inline">{{ t("quickPayment.button") }}</span>
+              </Button>
+              <Button
+                class="record-sale rounded-full! px-3! sm:px-3.5! py-2! text-xs! sm:text-sm! font-semibold!"
+                :aria-label="t('business.recordSale')"
+                :title="t('business.recordSale')"
+                @click="store.openSale()"
+              >
+                <Plus :size="17" />
+                <span class="hidden sm:inline">{{ t("business.recordSale") }}</span>
+              </Button>
+            </template>
             <Button
               v-else
               class="add-expense rounded-full! px-3! sm:px-3.5! py-2! text-xs! sm:text-sm! font-semibold!"
@@ -242,10 +272,74 @@
           </div>
         </div>
 
+        <!-- Platform Owner Impersonation Session Banner -->
+        <Message
+          v-if="workspace.impersonation"
+          severity="warn"
+          :closable="false"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 w-full text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <Shield :size="16" class="shrink-0" />
+              <span class="font-semibold truncate">
+                {{
+                  t("admin.impersonationBanner", {
+                    store: workspace.impersonation.workspaceName,
+                    mode: workspace.impersonation.writeEnabled
+                      ? t("admin.writeEnabled")
+                      : t("admin.readOnly"),
+                  })
+                }}
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <Button
+                type="button"
+                size="small"
+                :severity="workspace.impersonation.writeEnabled ? 'danger' : 'secondary'"
+                variant="outlined"
+                @click="workspace.toggleImpersonationWrite()"
+              >
+                {{
+                  workspace.impersonation.writeEnabled
+                    ? t("admin.switchReadOnly")
+                    : t("admin.enableWriteAccess")
+                }}
+              </Button>
+              <Button
+                type="button"
+                size="small"
+                severity="primary"
+                @click="exitImpersonationToAdmin"
+              >
+                {{ t("admin.returnBackoffice") }}
+              </Button>
+            </div>
+          </div>
+        </Message>
+
+        <EmailVerificationGate />
+
+        <!-- Global Announcement or Per-Store Support Banner -->
+        <Message
+          v-if="workspace.platformConfig.globalAnnouncement?.message"
+          :severity="workspace.platformConfig.globalAnnouncement.severity"
+          :closable="false"
+        >
+          <span class="text-xs">{{ workspace.platformConfig.globalAnnouncement.message }}</span>
+        </Message>
+        <Message
+          v-if="workspace.activeWorkspace?.supportBanner?.message"
+          :severity="workspace.activeWorkspace.supportBanner.severity"
+          :closable="false"
+        >
+          <span class="text-xs">{{ workspace.activeWorkspace.supportBanner.message }}</span>
+        </Message>
+
         <div
           v-if="
             !route.path.startsWith('/settings') &&
-            !['/shops', '/products', '/chat', '/plan'].includes(route.path)
+            !['/shops', '/products', '/chat', '/plan', '/docs', '/admin'].includes(route.path)
           "
           class="grid sm:inline-flex flex-wrap items-end gap-2.5 p-2.5 sm:p-0 rounded-2xl sm:rounded-none bg-[var(--surface)]/70 sm:bg-transparent border border-[var(--border)] sm:border-0"
           :class="store.modeConfig.showUsdDisplayToggle ? 'grid-cols-2' : 'grid-cols-1'"
@@ -366,10 +460,12 @@
         v-if="store.incomeEditor"
         :key="store.incomeEditor === 'new' ? 'new-income' : store.incomeEditor.id"
         :existing="store.incomeEditor === 'new' ? undefined : store.incomeEditor"
+        :default-account-id="store.incomeDefaultAccountId ?? undefined"
         @close="store.incomeEditor = null"
       />
 
       <DailyCloseDrawer v-if="store.isBusinessMode" />
+      <QuickPaymentDrawer v-if="store.isBusinessMode" />
 
       <AuthModal />
 
@@ -447,18 +543,27 @@ import {
   Package,
   Truck,
   Building2,
+  ArrowLeftRight,
+  CreditCard,
+  Users,
+  BookOpen,
+  Shield,
 } from "lucide-vue-next";
 import ExpenseForm from "@/components/ExpenseForm.vue";
 import SaleForm from "@/components/business/SaleForm.vue";
 import DailyCloseDrawer from "@/components/business/DailyCloseDrawer.vue";
+import QuickPaymentDrawer from "@/components/business/QuickPaymentDrawer.vue";
 import IncomeForm from "@/components/IncomeForm.vue";
 import AccountBadge from "@/components/auth/AccountBadge.vue";
 import AuthModal from "@/components/auth/AuthModal.vue";
+import EmailVerificationGate from "@/components/auth/EmailVerificationGate.vue";
+import WorkspaceSwitcher from "@/components/WorkspaceSwitcher.vue";
 import DashboardCustomizer from "@/components/DashboardCustomizer.vue";
 import MobileDockBar from "@/components/MobileDockBar.vue";
 import OnboardingFlow from "@/components/onboarding/OnboardingFlow.vue";
 import { useSidebarSwipe } from "@/composables/useSidebarSwipe";
 import { useExpenses } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { buildAppBackgroundStyle } from "@/lib/dashboard-layout";
 import { useI18n } from "@/lib/i18n";
@@ -491,7 +596,13 @@ import SidebarRail from "primevue/sidebarrail";
 import SidebarTrigger from "primevue/sidebartrigger";
 
 const store = useExpenses();
+const workspace = useWorkspace();
 const uiPrefs = useUiPreferences();
+
+async function exitImpersonationToAdmin() {
+  workspace.exitImpersonation();
+  await router.push("/admin");
+}
 const route = useRoute();
 const router = useRouter();
 const toast = useToast();
@@ -627,6 +738,10 @@ const NAV_ICONS: Record<ModeNavItem["iconName"], Component> = {
   Database,
   Settings: SettingsIcon,
   Building2,
+  CreditCard,
+  Users,
+  BookOpen,
+  Shield,
 };
 
 function resolveNavItems(items: readonly ModeNavItem[]) {

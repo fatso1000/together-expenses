@@ -4,7 +4,7 @@
       <!-- 1. Business Quick Actions -->
       <div
         v-if="widgetId === 'biz_quick_actions'"
-        class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 mb-5"
+        class="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5 mb-5"
         data-testid="biz-quick-actions"
       >
         <RectangleButton
@@ -14,6 +14,15 @@
           fluid
           severity="primary"
           @click="store.openSale()"
+        />
+        <RectangleButton
+          :icon="ArrowLeftRight"
+          :label="t('quickPayment.button')"
+          iconPos="top"
+          fluid
+          severity="secondary"
+          variant="outlined"
+          @click="store.openQuickPayment('out')"
         />
         <RectangleButton
           :icon="Receipt"
@@ -429,6 +438,7 @@
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import {
+  ArrowLeftRight,
   BadgeDollarSign,
   ChevronRight,
   Landmark,

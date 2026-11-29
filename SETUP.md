@@ -43,3 +43,65 @@ Data → Export backup saves the full database. Restore replaces the current dat
 After selecting a photo, adjust Left, Right, Top and Bottom to put only the receipt inside the green box, then choose Read selected area. Keep the product descriptions, price column and final total included. The reader straightens text and tries an alternate layout when needed. For best results, photograph the receipt flat and close enough to fill the frame. Review any total mismatch rather than adding an adjustment to hide unread items.
 
 Camera comparison shows the current OCR result over the live preview. Put one shelf label inside the white target box and hold steady; scans repeat after each recognition finishes. Uploaded photos keep a static preview: tap a label to read that part of the photo. Multiple prices require selection. Confirm names and pack sizes before adding an unknown product with Add product to database. Adding creates the reusable product; price history is based on saved purchases, so it cannot judge a new product until comparable purchase history exists. Small or blurred shelf text may need a closer photo or manual correction.
+
+---
+
+# SaaS Hosting, Auth, Backoffice & Functions Deployment
+
+## 1. Recommended Low-Cost Stack (Free Start → Scales With Client Fees)
+
+- **Frontend Hosting:** **Cloudflare Pages** ($0/month, unlimited bandwidth, commercial use allowed). Build command: `pnpm build`, output directory: `dist`. Security headers are already configured in `public/_headers`.
+- **Auth & Free Email Confirmation:** **Firebase Authentication** ($0/month up to 50,000 MAU). Enable **Email/Password** and **Google** in Firebase Console → Authentication → Sign-in method, and add your Cloudflare Pages / custom domain to Authorized domains.
+- **Database:** **Cloud Firestore** with IndexedDB multi-tab offline persistence (`persistentLocalCache`) and pre-computed `monthlyAggregates/{YYYY-MM}` rollups. Fits ~40–50 small shops inside the free tier before pay-as-you-go kicks in.
+- **Backend API & Billing Cron:** **Firebase Cloud Functions v2** (`functions/`, region `australia-southeast1`, Node 22) on the Blaze plan (includes 2M free invocations/month).
+- **Store Transactional Emails:** **Resend** free tier (3,000 emails/month; upgrade to Pro or swap to Brevo's 9,000/month free tier as you grow).
+
+## 2. Environment Variables (`.env.local` & Cloudflare Pages)
+
+```env
+VITE_ENABLE_AUTH=true
+VITE_FIREBASE_API_KEY=...
+VITE_FIREBASE_AUTH_DOMAIN=expenses-tracker-fec08.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=expenses-tracker-fec08
+VITE_FIREBASE_APP_ID=...
+VITE_FIREBASE_FUNCTIONS_REGION=australia-southeast1
+VITE_SUPPORT_WHATSAPP=64210000000
+VITE_SUPPORT_EMAIL=support@yourdomain.co.nz
+```
+
+## 3. Deploy Firestore Rules, Indexes & Cloud Functions
+
+```bash
+# 1. Deploy multi-tenant security rules & composite indexes
+firebase deploy --only firestore:rules,firestore:indexes --project expenses-tracker-fec08
+
+# 2. Configure server-side secrets (never stored in browser bundles)
+firebase functions:secrets:set RESEND_API_KEY --project expenses-tracker-fec08
+firebase functions:secrets:set OWNER_GEMINI_API_KEY --project expenses-tracker-fec08
+# Optional if using OpenAI or Claude for owner-funded Managed AI:
+firebase functions:secrets:set OWNER_OPENAI_API_KEY --project expenses-tracker-fec08
+firebase functions:secrets:set OWNER_CLAUDE_API_KEY --project expenses-tracker-fec08
+
+# 3. Install & deploy Functions v2 (email dispatcher, billing cron, Managed AI proxy, monthly rollups)
+cd functions && npm install && cd ..
+firebase deploy --only functions --project expenses-tracker-fec08
+```
+
+## 4. Grant Platform Owner Access (`/admin` Backoffice & Managed AI Controls)
+
+After registering and confirming your own email address in the app:
+
+```bash
+GOOGLE_APPLICATION_CREDENTIALS=./service-account.json \
+  node scripts/set-platform-owner.mjs your-owner-email@yourdomain.co.nz
+```
+
+Sign out and sign back in to refresh your ID token. You will now see the **Backoffice** button in the sidebar and the hidden **Managed AI (owner-funded)** controls.
+
+## 5. Blaze Cost Guardrails
+
+Before onboarding paying shops on Firebase Blaze:
+1. Open **Google Cloud Console → Billing → Budgets & alerts** for `expenses-tracker-fec08`.
+2. Create alerts at **$5, $15, and $50/month** emailed to your owner address.
+3. Keep per-store `monthlyRequestLimit` set on every Managed AI store so no single client can run up unexpected LLM token costs.
+

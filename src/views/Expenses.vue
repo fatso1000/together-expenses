@@ -185,11 +185,22 @@ const categoryOptions = computed(() => [
   ...store.allCategories.map((item) => ({ value: item, label: item })),
 ]);
 
-const accountOptions = computed(() => [
-  { value: "" as const, label: t("expenses.allAccounts") },
-  { value: "global" as const, label: "💳 Global Account" },
-  { value: "nz" as const, label: "🏦 NZ Account (Savings)" },
-]);
+const accountOptions = computed(() => {
+  if (store.isBusinessMode) {
+    return [
+      { value: "", label: t("expenses.allAccounts") },
+      ...store.activeAccountsList.map((acc) => ({
+        value: acc.id,
+        label: acc.name,
+      })),
+    ];
+  }
+  return [
+    { value: "" as const, label: t("expenses.allAccounts") },
+    { value: "global" as const, label: "💳 Global Account" },
+    { value: "nz" as const, label: "🏦 NZ Account (Savings)" },
+  ];
+});
 
 const sortOptions = computed(() => [
   { value: "date-desc" as const, label: t("expenses.sortNewest") },

@@ -5,6 +5,7 @@ import type {
   PaymentFrequency,
   FrequentPayment,
   FinancialAccounts,
+  IncomeEntry,
   SavingsRecord,
   CategoryLimit,
   DayOfWeek,
@@ -561,6 +562,7 @@ export function calculateAccountBalances(
   accounts: FinancialAccounts,
   expenses: Expense[],
   savings: SavingsRecord[] = [],
+  incomes: Pick<IncomeEntry, "amount" | "currency" | "accountId">[] = [],
 ): {
   globalBalance: number;
   nzBalance: number;
@@ -568,6 +570,7 @@ export function calculateAccountBalances(
   globalSpent: number;
   nzSpent: number;
   totalSavings: number;
+  totalIncomes: number;
 } {
   const globalInitial = accounts.globalInitialNZD ?? 0;
   const nzInitial = accounts.nzInitialNZD ?? 0;
@@ -584,9 +587,23 @@ export function calculateAccountBalances(
     }
   }
 
+  // Income entries follow the same routing rule as expenses: "nz" is the
+  // savings account, every other account id counts toward the everyday account.
+  let globalIncomes = 0;
+  let nzIncomes = 0;
+
+  for (const income of incomes) {
+    if (income.currency !== "NZD") continue;
+    if (income.accountId === "nz") {
+      nzIncomes += income.amount;
+    } else {
+      globalIncomes += income.amount;
+    }
+  }
+
   const totalSavings = savings.reduce((acc, s) => acc + s.amount, 0);
-  const globalBalance = globalInitial - globalSpent;
-  const nzBalance = nzInitial + totalSavings - nzSpent;
+  const globalBalance = globalInitial + globalIncomes - globalSpent;
+  const nzBalance = nzInitial + totalSavings + nzIncomes - nzSpent;
   const totalMoney = globalBalance + nzBalance;
 
   return {
@@ -596,6 +613,7 @@ export function calculateAccountBalances(
     globalSpent,
     nzSpent,
     totalSavings,
+    totalIncomes: globalIncomes + nzIncomes,
   };
 }
 

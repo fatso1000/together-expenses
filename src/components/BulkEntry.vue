@@ -159,16 +159,30 @@ const store = useExpenses();
 const drawerIsOpen = ref(true);
 const text = shallowRef("");
 const currency = shallowRef<Currency>("NZD");
-const accountId = shallowRef<AccountId>("global");
+const accountId = shallowRef<AccountId>(
+  store.isBusinessMode
+    ? (store.activeAccountsList.find((acc) => acc.kind === "bank")?.id ??
+      store.activeAccountsList[0]?.id ??
+      "biz-bank")
+    : "global",
+);
 const rows = shallowRef<ExpenseDraft[]>([]);
 const failure = shallowRef("");
 const busy = shallowRef(false);
 const confirmed = shallowRef(false);
 
-const accountOptions = computed(() => [
-  { value: "global" as AccountId, label: t("bulk.globalAccount") },
-  { value: "nz" as AccountId, label: t("bulk.nzAccount") },
-]);
+const accountOptions = computed(() => {
+  if (store.isBusinessMode) {
+    return store.activeAccountsList.map((acc) => ({
+      value: acc.id as AccountId,
+      label: acc.name,
+    }));
+  }
+  return [
+    { value: "global" as AccountId, label: t("bulk.globalAccount") },
+    { value: "nz" as AccountId, label: t("bulk.nzAccount") },
+  ];
+});
 
 const sum = computed(() =>
   rows.value.reduce((amount, row) => amount + row.amount, 0),

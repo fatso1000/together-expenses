@@ -1,9 +1,7 @@
-import { initializeApp } from "firebase/app";
 import {
   collection,
   doc,
   getDocsFromServer,
-  getFirestore,
   onSnapshot,
   runTransaction,
   writeBatch,
@@ -13,14 +11,9 @@ import {
 import type { AppData } from "@/lib/types";
 import { emptyData, parseBackup } from "@/lib/storage";
 import { databaseId, encrypt, decrypt } from "@/lib/encryption";
+import { getSharedFirestore } from "@/lib/firebase-client";
 
-const app = initializeApp({
-  apiKey: "AIzaSyAh72LBfBpJqjAOZm4zY4wlJ0t7kPwvU2c",
-  authDomain: "expenses-tracker-fec08.firebaseapp.com",
-  projectId: "expenses-tracker-fec08",
-  appId: "1:249381588839:web:be7ba242ccbe4083d429c2",
-});
-const db = getFirestore(app);
+const db = getSharedFirestore();
 
 const LIST_RECORD_KINDS = [
   "expenses",

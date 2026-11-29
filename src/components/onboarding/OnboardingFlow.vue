@@ -123,7 +123,10 @@
               <ProgressBar :value="progressPercent" :showValue="false" class="h-1.5!" />
 
               <!-- Desktop Clickable Step Pills -->
-              <div class="hidden sm:grid grid-cols-5 gap-1.5 pt-1">
+              <div
+                class="hidden sm:grid gap-1.5 pt-1"
+                :class="setup.steps.value.length === 6 ? 'grid-cols-6' : 'grid-cols-5'"
+              >
                 <Button
                   v-for="(stepId, index) in setup.steps.value"
                   :key="stepId"
@@ -179,6 +182,10 @@
             />
             <OnboardingBusinessCatalogStep
               v-else-if="setup.currentStepId.value === 'business_catalog'"
+              :setup="setup"
+            />
+            <OnboardingBusinessBillingStep
+              v-else-if="setup.currentStepId.value === 'business_billing'"
               :setup="setup"
             />
             <OnboardingReviewStep
@@ -342,6 +349,7 @@ import OnboardingFrequentStep from "@/components/onboarding/OnboardingFrequentSt
 import OnboardingBusinessProfileStep from "@/components/onboarding/OnboardingBusinessProfileStep.vue";
 import OnboardingBusinessAccountsStep from "@/components/onboarding/OnboardingBusinessAccountsStep.vue";
 import OnboardingBusinessCatalogStep from "@/components/onboarding/OnboardingBusinessCatalogStep.vue";
+import OnboardingBusinessBillingStep from "@/components/onboarding/OnboardingBusinessBillingStep.vue";
 import OnboardingReviewStep from "@/components/onboarding/OnboardingReviewStep.vue";
 import {
   useOnboardingSetup,

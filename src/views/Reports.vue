@@ -1082,7 +1082,7 @@ const rows = computed(() =>
 
 const periodSavingsRecords = computed(() =>
   filterByDateRange(
-    store.savingsRecords,
+    store.reportCredits,
     activeDateRange.value.start,
     activeDateRange.value.end,
   ),
@@ -1101,7 +1101,7 @@ const previousExpenses = computed(() =>
 const previousSavingsRecords = computed(() =>
   previousRange.value.start && previousRange.value.end
     ? filterByDateRange(
-        store.savingsRecords,
+        store.reportCredits,
         previousRange.value.start,
         previousRange.value.end,
       )

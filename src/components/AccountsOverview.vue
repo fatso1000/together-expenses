@@ -22,13 +22,13 @@
               size="small"
               rounded
               class="inline-flex items-center gap-1 text-xs!"
-              @click="openAddDeposit"
+              @click="openLogIncome"
             >
               <Plus :size="14" />
               <span>{{ t("accounts.addSavings") }}</span>
             </Button>
             <Button
-              v-if="store.savingsRecords.length"
+              v-if="store.incomeLog.length"
               type="button"
               severity="secondary"
               size="small"
@@ -74,7 +74,7 @@
               </strong>
               <p
                 v-if="netWorthComparison"
-                class="text-xs inline-flex items-center gap-1.5 mt-1 mb-0 font-medium"
+                class="text-xs font-sans tracking-normal inline-flex items-center gap-1.5 mt-1 mb-0 font-medium"
                 :class="netWorthComparison.isPositive ? 'text-accent' : 'text-white/75'"
               >
                 <TrendingUp v-if="netWorthComparison.isPositive" :size="14" />
@@ -132,20 +132,20 @@
                 <div class="grid gap-1.5">
                   <div class="grid">
                     <span class="text-[11px] text-muted">{{ t("accounts.currentBalance") }}</span>
-                    <strong class="text-xl sm:text-2xl font-bold tabular-nums text-text">
+                    <strong class="text-xl font-display sm:text-2xl font-bold tabular-nums text-text">
                       {{ store.displayMoney(store.globalBalance) }}
                     </strong>
                   </div>
                   <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
                     <span class="text-muted">{{ t("accounts.everydaySpent") }}</span>
-                    <span class="font-mono text-text">{{ store.displayMoney(store.balances.globalSpent) }}</span>
+                    <span class="font-display text-text">{{ store.displayMoney(store.balances.globalSpent) }}</span>
                   </div>
                   <div
                     v-if="store.initialGlobalNZD"
                     class="flex flex-wrap justify-between items-baseline gap-x-3 gap-y-0.5 pt-1.5 border-t border-white/8 text-xs"
                   >
                     <span class="text-muted shrink-0">{{ t("accounts.initialBaseline") }}</span>
-                    <span class="font-mono text-text text-right">
+                    <span class="font-display text-text text-right">
                       {{ store.displayMoney(store.initialGlobalNZD) }}
                       <template v-if="store.initialGlobalUSD">
                         (${{ (store.initialGlobalUSD / 100).toFixed(2) }} USD)
@@ -172,13 +172,13 @@
                 <div class="grid gap-1.5">
                   <div class="grid">
                     <span class="text-[11px] text-muted">{{ t("accounts.currentSavings") }}</span>
-                    <strong class="text-xl sm:text-2xl font-bold tabular-nums text-accent">
+                    <strong class="text-xl sm:text-2xl font-display font-bold tabular-nums text-accent">
                       {{ store.displayMoney(store.nzBalance) }}
                     </strong>
                   </div>
                   <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
                     <span class="text-muted">{{ t("accounts.spentFromSavings") }}</span>
-                    <span class="font-mono text-text">{{ store.displayMoney(store.balances.nzSpent) }}</span>
+                    <span class="text-text font-display">{{ store.displayMoney(store.balances.nzSpent) }}</span>
                   </div>
                   <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
                     <span class="text-muted">{{ t("accounts.savingsDeposits") }}</span>
@@ -189,7 +189,7 @@
                       class="p-0! h-auto! font-mono text-xs underline"
                       @click="showManageDepositsModal = true"
                     >
-                      {{ t("accounts.recordedDeposits", { count: store.savingsRecords.length }) }}
+                      {{ t("accounts.recordedDeposits", { count: store.incomeLog.length }) }}
                     </Button>
                   </div>
                 </div>
@@ -198,94 +198,6 @@
           </Card>
         </div>
       </div>
-
-      <!-- Add / Edit Savings Deposit Drawer -->
-      <Drawer
-        v-model:visible="showDepositModal"
-        position="bottom"
-        class="w-full! max-w-full!"
-        style="height: auto; max-height: 92dvh"
-        :dismissable="!depositBusy"
-        :closeOnEscape="!depositBusy"
-      >
-        <template #header>
-          <h3 class="text-lg font-bold m-0">
-            {{ editingDepositId ? t("accounts.editDepositTitle") : t("accounts.recordDepositTitle") }}
-          </h3>
-        </template>
-
-        <template #closebutton="{ closeCallback }">
-          <Button
-            type="button"
-            variant="text"
-            severity="secondary"
-            rounded
-            aria-label="Close"
-            :disabled="depositBusy"
-            @click="closeCallback"
-          >
-            <X :size="18" />
-          </Button>
-        </template>
-
-        <form class="grid gap-4 pt-4 pb-2" @submit.prevent="saveDeposit">
-          <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-            <span>{{ t("accounts.depositAmount") }}</span>
-            <InputText
-              v-model="depositAmount"
-              inputmode="decimal"
-              required
-              placeholder="e.g. 1200.00"
-              autofocus
-              fluid
-            />
-          </label>
-
-          <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-            <label for="deposit-date-input">{{ t("accounts.depositDate") }}</label>
-            <DatePicker
-              v-model="selectedDepositDate"
-              inputId="deposit-date-input"
-              dateFormat="yy-mm-dd"
-              showIcon
-              iconDisplay="input"
-              fluid
-              required
-            />
-          </div>
-
-          <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-            <span>{{ t("accounts.depositNote") }}</span>
-            <InputText
-              v-model="depositNote"
-              placeholder="e.g. Weekly salary deposit, Bonus"
-              fluid
-            />
-          </label>
-
-          <p class="text-xs text-muted m-0">
-            {{ t("accounts.depositHint") }}
-          </p>
-
-          <Message v-if="depositError" severity="error" :closable="false">
-            {{ depositError }}
-          </Message>
-
-          <div class="flex flex-wrap items-center gap-3 pt-1">
-            <Button type="submit" severity="primary" :disabled="depositBusy">
-              {{ editingDepositId ? t("accounts.updateDeposit") : t("accounts.saveDeposit") }}
-            </Button>
-            <Button
-              type="button"
-              severity="secondary"
-              variant="outlined"
-              @click="showDepositModal = false"
-            >
-              {{ t("common.cancel") }}
-            </Button>
-          </div>
-        </form>
-      </Drawer>
 
       <!-- Manage Savings Deposits Drawer -->
       <Drawer
@@ -298,7 +210,7 @@
           <div class="grid gap-0.5">
             <h3 class="text-lg font-bold m-0">{{ t("accounts.depositsTitle") }}</h3>
             <span class="text-xs text-muted">
-              {{ t("accounts.depositsCount", { count: store.savingsRecords.length }) }}
+              {{ t("accounts.depositsCount", { count: store.incomeLog.length }) }}
             </span>
           </div>
         </template>
@@ -310,7 +222,7 @@
               severity="secondary"
               size="small"
               class="inline-flex items-center gap-1"
-              @click="openAddDeposit"
+              @click="openLogIncome"
             >
               <Plus :size="14" />
               <span>{{ t("accounts.newDeposit") }}</span>
@@ -329,95 +241,7 @@
         </template>
 
         <div class="pt-4 pb-2">
-          <Message v-if="manageDepositsError" severity="error" :closable="false" class="mb-3">
-            {{ manageDepositsError }}
-          </Message>
-
-          <div
-            v-if="!store.savingsRecords.length"
-            class="flex flex-col items-center justify-center py-8 px-4 gap-3 text-muted text-center"
-          >
-            <PiggyBank :size="32" />
-            <p class="text-sm m-0">{{ t("accounts.noDeposits") }}</p>
-            <Button
-              type="button"
-              severity="secondary"
-              size="small"
-              class="inline-flex items-center gap-1.5"
-              @click="openAddDeposit"
-            >
-              <Plus :size="15" />
-              <span>{{ t("accounts.recordFirstDeposit") }}</span>
-            </Button>
-          </div>
-
-          <ul v-else class="list-none m-0 p-0 grid gap-2">
-            <li
-              v-for="deposit in sortedSavingsRecords"
-              :key="deposit.id"
-              class="grid gap-2 px-4 py-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <div class="grid gap-0.5 min-w-0">
-                  <strong class="text-base tabular-nums text-accent">
-                    {{ store.displayMoney(deposit.amount) }}
-                  </strong>
-                  <span class="text-xs text-muted break-words">
-                    {{ deposit.date }} · {{ deposit.note || "Salary savings" }}
-                  </span>
-                </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <Button
-                    type="button"
-                    variant="text"
-                    severity="secondary"
-                    rounded
-                    size="small"
-                    title="Edit deposit"
-                    aria-label="Edit deposit"
-                    @click="openEditDeposit(deposit)"
-                  >
-                    <Pencil :size="15" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="text"
-                    severity="danger"
-                    rounded
-                    size="small"
-                    title="Delete deposit"
-                    aria-label="Delete deposit"
-                    @click="removingDepositId = deposit.id"
-                  >
-                    <Trash2 :size="15" />
-                  </Button>
-                </div>
-              </div>
-
-              <div
-                v-if="removingDepositId === deposit.id"
-                class="p-2.5 rounded-xl bg-[var(--pill-bg)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2"
-              >
-                <span class="text-xs text-text">
-                  {{ t("accounts.confirmDeleteDeposit", { amount: store.displayMoney(deposit.amount), date: deposit.date }) }}
-                </span>
-                <div class="flex items-center gap-2 ml-auto">
-                  <Button type="button" severity="secondary" size="small" @click="removingDepositId = ''">
-                    {{ t("common.cancel") }}
-                  </Button>
-                  <Button
-                    type="button"
-                    severity="danger"
-                    size="small"
-                    :disabled="depositBusy"
-                    @click="confirmDeleteDeposit(deposit)"
-                  >
-                    {{ t("common.delete") }}
-                  </Button>
-                </div>
-              </div>
-            </li>
-          </ul>
+          <IncomeLogList :items="store.incomeLog" />
         </div>
       </Drawer>
     </template>
@@ -438,51 +262,23 @@ import {
   Settings,
   AlertCircle,
   CheckCircle2,
-  Pencil,
-  Trash2,
   History,
   X,
 } from "lucide-vue-next";
 import Card from "primevue/card";
 import Button from "primevue/button";
 import Drawer from "primevue/drawer";
-import InputText from "primevue/inputtext";
-import DatePicker from "primevue/datepicker";
 import Tag from "primevue/tag";
 import Message from "primevue/message";
-import { useExpenses, friendlyError } from "@/stores/expenses";
-import { parseMoney, today, parseIsoDate, formatIsoDate } from "@/lib/finance";
+import IncomeLogList from "@/components/IncomeLogList.vue";
+import { useExpenses } from "@/stores/expenses";
+import { LEGACY_DEPOSIT_ACCOUNT_ID } from "@/lib/finance-personal";
 import { t } from "@/lib/i18n";
-import type { SavingsRecord } from "@/lib/types";
 
 defineProps<{ compact?: boolean }>();
 
 const store = useExpenses();
-const showDepositModal = shallowRef(false);
 const showManageDepositsModal = shallowRef(false);
-const editingDepositId = shallowRef<string | null>(null);
-const depositAmount = shallowRef("");
-const depositDate = shallowRef(today());
-const depositNote = shallowRef("");
-const depositBusy = shallowRef(false);
-const depositError = shallowRef("");
-const removingDepositId = shallowRef("");
-const manageDepositsError = shallowRef("");
-
-const selectedDepositDate = computed<Date | null>({
-  get() {
-    return parseIsoDate(depositDate.value);
-  },
-  set(val: Date | null) {
-    depositDate.value = formatIsoDate(val) || today();
-  },
-});
-
-const sortedSavingsRecords = computed(() =>
-  [...store.savingsRecords].sort(
-    (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt,
-  ),
-);
 
 const spendComparison = computed(() => {
   const initial = store.initialGlobalNZD;
@@ -525,59 +321,8 @@ const netWorthComparison = computed(() => {
   };
 });
 
-function openAddDeposit() {
-  editingDepositId.value = null;
-  removingDepositId.value = "";
-  depositAmount.value = "";
-  depositDate.value = today();
-  depositNote.value = "";
-  depositError.value = "";
-  showDepositModal.value = true;
-}
-
-function openEditDeposit(record: SavingsRecord) {
-  editingDepositId.value = record.id;
-  removingDepositId.value = "";
-  depositAmount.value = (record.amount / 100).toFixed(2);
-  depositDate.value = record.date;
-  depositNote.value = record.note || "";
-  depositError.value = "";
-  showDepositModal.value = true;
-}
-
-async function confirmDeleteDeposit(record: SavingsRecord) {
-  depositBusy.value = true;
-  manageDepositsError.value = "";
-  try {
-    await store.removeSavingsRecord(record.id);
-    removingDepositId.value = "";
-  } catch (reason) {
-    manageDepositsError.value = friendlyError(reason);
-  } finally {
-    depositBusy.value = false;
-  }
-}
-
-async function saveDeposit() {
-  depositBusy.value = true;
-  depositError.value = "";
-  try {
-    const cents = parseMoney(depositAmount.value);
-    await store.saveSavingsRecord({
-      id: editingDepositId.value || crypto.randomUUID(),
-      amount: cents,
-      date: depositDate.value || today(),
-      note: depositNote.value.trim() || "Salary savings deposit",
-      createdAt: Date.now(),
-    });
-    depositAmount.value = "";
-    depositNote.value = "";
-    editingDepositId.value = null;
-    showDepositModal.value = false;
-  } catch (reason) {
-    depositError.value = friendlyError(reason);
-  } finally {
-    depositBusy.value = false;
-  }
+function openLogIncome() {
+  // Accounts has always been about the savings account, so default to it.
+  store.openIncome(undefined, LEGACY_DEPOSIT_ACCOUNT_ID);
 }
 </script>

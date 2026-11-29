@@ -8,9 +8,11 @@
               <CalendarClock :size="19" />
             </div>
             <div class="min-w-0 flex-1">
-              <h2 class="text-base sm:text-lg font-bold text-text m-0 truncate">{{ t("frequent.title") }}</h2>
+              <h2 class="text-base sm:text-lg font-bold text-text m-0 truncate">
+                {{ store.isBusinessMode ? t("business.overhead.title") : t("frequent.title") }}
+              </h2>
               <p class="text-[11px] sm:text-xs text-muted m-0 leading-snug">
-                {{ t("frequent.subtitle") }}
+                {{ store.isBusinessMode ? t("business.overhead.subtitle") : t("frequent.subtitle") }}
               </p>
             </div>
           </div>
@@ -24,7 +26,7 @@
             @click="openForm()"
           >
             <Plus :size="15" />
-            <span>{{ t("frequent.addPayment") }}</span>
+            <span>{{ store.isBusinessMode ? t("business.overhead.addButton") : t("frequent.addPayment") }}</span>
           </Button>
         </div>
 
@@ -132,8 +134,8 @@
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <Tag :value="frequencyText(payment.frequency)" severity="secondary" class="text-[10px]!" />
                     <Tag
-                      :value="payment.accountId === 'nz' ? t('accounts.nzShort') : t('accounts.globalShort')"
-                      :severity="payment.accountId === 'nz' ? 'success' : 'secondary'"
+                      :value="accountTagLabel(payment.accountId)"
+                      :severity="accountTagSeverity(payment.accountId)"
                       class="text-[10px]!"
                     />
                     <Tag
@@ -241,8 +243,12 @@
           class="flex flex-col items-center justify-center text-center py-7 px-4 rounded-xl bg-[var(--surface)] border border-dashed border-[var(--border)] gap-2"
         >
           <CalendarClock :size="32" class="text-muted" />
-          <p class="text-sm m-0 text-text">{{ t("frequent.emptyPrompt") }}</p>
-          <span class="text-xs text-muted">{{ t("frequent.emptyHint") }}</span>
+          <p class="text-sm m-0 text-text">
+            {{ store.isBusinessMode ? t("business.overhead.emptyPrompt") : t("frequent.emptyPrompt") }}
+          </p>
+          <span class="text-xs text-muted">
+            {{ store.isBusinessMode ? t("business.overhead.emptyHint") : t("frequent.emptyHint") }}
+          </span>
           <Button
             type="button"
             severity="secondary"
@@ -251,7 +257,7 @@
             @click="openForm()"
           >
             <Plus :size="15" />
-            <span>{{ t("frequent.addFirstPayment") }}</span>
+            <span>{{ store.isBusinessMode ? t("business.overhead.addFirst") : t("frequent.addFirstPayment") }}</span>
           </Button>
         </div>
       </div>
@@ -267,7 +273,15 @@
       >
         <template #header>
           <h3 class="text-lg font-bold m-0">
-            {{ editingPayment === "new" ? t("frequent.addPayment") : t("frequent.editPayment") }}
+            {{
+              editingPayment === "new"
+                ? store.isBusinessMode
+                  ? t("business.overhead.addButton")
+                  : t("frequent.addPayment")
+                : store.isBusinessMode
+                  ? t("business.overhead.editTitle")
+                  : t("frequent.editPayment")
+            }}
           </h3>
         </template>
 
@@ -286,12 +300,29 @@
         </template>
 
         <form class="grid gap-4 pb-2" @submit.prevent="saveForm">
+          <!-- Quick Business/Personal Presets when adding -->
+          <div v-if="editingPayment === 'new'" class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs text-muted mr-1">{{ t("onboarding.frequentQuickTemplates") }}</span>
+            <Button
+              v-for="tpl in quickTemplates"
+              :key="tpl.id"
+              type="button"
+              severity="secondary"
+              variant="outlined"
+              size="small"
+              class="text-xs! py-1! px-2.5!"
+              @click="applyQuickTemplate(tpl)"
+            >
+              + {{ t(tpl.nameKey) }}
+            </Button>
+          </div>
+
           <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-            <span>{{ t("frequent.nameLabel") }}</span>
+            <span>{{ store.isBusinessMode ? t("business.overhead.nameLabel") : t("frequent.nameLabel") }}</span>
             <InputText
               v-model="form.name"
               required
-              placeholder="e.g. Electricity, Health Insurance, Mobile Plan"
+              :placeholder="store.isBusinessMode ? t('business.overhead.namePlaceholder') : t('frequent.namePlaceholder')"
               autofocus
               fluid
             />
@@ -334,7 +365,9 @@
               />
             </div>
             <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-              <label for="frequent-account">{{ t("frequent.accountLabel") }}</label>
+              <label for="frequent-account">
+                {{ store.isBusinessMode ? t("business.overhead.paidFromAccount") : t("frequent.accountLabel") }}
+              </label>
               <Select
                 v-model="form.accountId"
                 inputId="frequent-account"
@@ -419,6 +452,14 @@ import type {
   Category,
   AccountId,
 } from "@/lib/types";
+import {
+  BUSINESS_OVERHEAD_TEMPLATES,
+  PERSONAL_FREQUENT_TEMPLATES,
+  defaultAccountIdForMode,
+  resolveAccountLabel,
+  resolveAccountOptionsForMode,
+  type FrequentTemplatePreset,
+} from "@/lib/business-presets";
 import CategoryIcon from "@/components/CategoryIcon.vue";
 import { t, categoryLabel } from "@/lib/i18n";
 
@@ -475,10 +516,34 @@ const categoryOptions = computed(() =>
   })),
 );
 
-const accountOptions = computed(() => [
-  { value: "global" as AccountId, label: t("accounts.globalEveryday") },
-  { value: "nz" as AccountId, label: t("accounts.nzSavings") },
-]);
+const quickTemplates = computed<readonly FrequentTemplatePreset[]>(() =>
+  store.isBusinessMode ? BUSINESS_OVERHEAD_TEMPLATES : PERSONAL_FREQUENT_TEMPLATES,
+);
+
+const accountOptions = computed(() =>
+  resolveAccountOptionsForMode(store.isBusinessMode, store.activeAccountsList, t),
+);
+
+function accountTagLabel(accountId: AccountId): string {
+  return resolveAccountLabel(accountId, store.isBusinessMode, store.accountsList, t);
+}
+
+function accountTagSeverity(accountId: AccountId): "success" | "info" | "secondary" {
+  if (store.isBusinessMode) {
+    const acc = store.accountsList.find((a) => a.id === accountId);
+    if (acc?.kind === "cash") return "success";
+    if (acc?.kind === "digital") return "info";
+    return "secondary";
+  }
+  return accountId === "nz" ? "success" : "secondary";
+}
+
+function applyQuickTemplate(tpl: FrequentTemplatePreset) {
+  form.name = t(tpl.nameKey);
+  form.frequency = tpl.frequency;
+  form.category = tpl.category;
+  formError.value = "";
+}
 
 function frequencyText(freq: PaymentFrequency): string {
   switch (freq) {
@@ -519,8 +584,8 @@ function openForm(payment?: FrequentPayment) {
     form.name = "";
     form.amount = "";
     form.frequency = "monthly";
-    form.category = "Bills";
-    form.accountId = "global";
+    form.category = store.isBusinessMode ? "Rent & Lease" : "Bills";
+    form.accountId = defaultAccountIdForMode(store.isBusinessMode, store.activeAccountsList);
     form.nextDueDate = "";
     form.note = "";
     form.active = true;

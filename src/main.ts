@@ -1,5 +1,5 @@
 import { createApp } from "vue";
-import { createPinia } from "pinia";
+import { createPinia, getActivePinia } from "pinia";
 import { createRouter, createWebHashHistory } from "vue-router";
 import App from "@/App.vue";
 import Dashboard from "@/views/Dashboard.vue";
@@ -16,9 +16,15 @@ import CategoriesSettings from "@/views/settings/CategoriesSettings.vue";
 import FrequentPaymentsSettings from "@/views/settings/FrequentPaymentsSettings.vue";
 import AiSettings from "@/views/settings/AiSettings.vue";
 import DataSettings from "@/views/settings/DataSettings.vue";
+import BillingSettings from "@/views/settings/BillingSettings.vue";
+import TeamSettings from "@/views/settings/TeamSettings.vue";
+import DocsSupport from "@/views/DocsSupport.vue";
+import AdminBackoffice from "@/views/AdminBackoffice.vue";
 import { i18nPlugin } from "@/lib/i18n";
 import { isRouteAllowedInMode } from "@/lib/modes";
+import { canAccessRouteForRole } from "@/lib/saas-types";
 import { readData } from "@/lib/storage";
+import { useWorkspace } from "@/stores/workspace";
 import "@/styles.css";
 import PrimeVue from "primevue/config";
 import ToastService from "primevue/toastservice";
@@ -113,10 +119,49 @@ export const router = createRouter({
       component: DataSettings,
       meta: { titleKey: "nav.settingsData", title: "Data & Backup" },
     },
+    {
+      path: "/settings/billing",
+      component: BillingSettings,
+      meta: { titleKey: "nav.settingsBilling", title: "Billing & Invoices", modes: ["business"] },
+    },
+    {
+      path: "/settings/team",
+      component: TeamSettings,
+      meta: { titleKey: "nav.settingsTeam", title: "Team & Access", modes: ["business"] },
+    },
+    {
+      path: "/docs",
+      component: DocsSupport,
+      meta: { titleKey: "docs.navTitle", title: "Docs & Support" },
+    },
+    {
+      path: "/admin",
+      component: AdminBackoffice,
+      meta: { titleKey: "admin.navTitle", title: "Admin Backoffice", requiresPlatformOwner: true },
+    },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 });
 router.beforeEach((to) => {
+  const pinia = getActivePinia();
+  if (pinia) {
+    const workspace = useWorkspace(pinia);
+    if (to.path === "/admin") {
+      return workspace.isPlatformOwner ? true : { path: "/" };
+    }
+    if (
+      workspace.activeWorkspace &&
+      !canAccessRouteForRole(
+        to.path,
+        workspace.activeRole,
+        workspace.isPlatformOwner,
+      )
+    ) {
+      return { path: "/" };
+    }
+  } else if (to.path === "/admin") {
+    return true;
+  }
   try {
     if (typeof localStorage !== "undefined") {
       const mode = readData(localStorage).profile?.mode ?? "personal";

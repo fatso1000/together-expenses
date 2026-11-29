@@ -1,9 +1,185 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // The random 256-bit connection key is never stored here. Its SHA-256 digest
-    // selects a database; every record is encrypted on the client with AES-GCM.
-    // Possession of the private link grants access. There is no public directory.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPlatformOwner() {
+      return isSignedIn()
+        && (request.auth.token.platformOwner == true
+          || request.auth.token.platformRole == 'platform_owner');
+    }
+
+    function memberPath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid);
+    }
+
+    function workspacePath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId);
+    }
+
+    function isActiveMember(workspaceId) {
+      return isSignedIn()
+        && exists(memberPath(workspaceId))
+        && get(memberPath(workspaceId)).data.status == 'active';
+    }
+
+    function memberRole(workspaceId) {
+      return get(memberPath(workspaceId)).data.role;
+    }
+
+    function isStoreAdminOrOwner(workspaceId) {
+      return isActiveMember(workspaceId)
+        && memberRole(workspaceId) in ['store_owner', 'store_admin'];
+    }
+
+    function canWriteLedger(workspaceId) {
+      return isVerified()
+        && isActiveMember(workspaceId)
+        && memberRole(workspaceId) in ['store_owner', 'store_admin', 'manager', 'staff']
+        && !(get(workspacePath(workspaceId)).data.lifecycleStatus in ['read_only', 'suspended', 'archived']);
+    }
+
+    // =========================================================================
+    // Users Directory
+    // =========================================================================
+    match /users/{uid} {
+      allow read: if isPlatformOwner() || (isSignedIn() && request.auth.uid == uid);
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && (!('platformRole' in request.resource.data) || request.resource.data.platformRole == 'user' || isPlatformOwner());
+      allow update: if isPlatformOwner()
+        || (isSignedIn()
+          && request.auth.uid == uid
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['platformRole'])));
+      allow delete: if isPlatformOwner();
+    }
+
+    // =========================================================================
+    // Multi-Tenant Workspaces & Stores
+    // =========================================================================
+    match /workspaces/{workspaceId} {
+      allow read: if isPlatformOwner() || isActiveMember(workspaceId);
+      allow create: if isPlatformOwner()
+        || (isVerified()
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.managedAi.enabled == false);
+      // Store owners/admins may update operational settings & notification prefs,
+      // but ONLY Platform Owner (or Admin SDK Functions) can modify lifecycleStatus,
+      // managedAi, quotas, supportBanner, or base billing fees.
+      allow update: if isPlatformOwner()
+        || (isVerified()
+          && isStoreAdminOrOwner(workspaceId)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'lifecycleStatus',
+            'managedAi',
+            'quotas',
+            'supportBanner',
+            'ownerUid'
+          ]));
+      allow delete: if isPlatformOwner();
+
+      match /members/{memberUid} {
+        allow read: if isPlatformOwner() || isActiveMember(workspaceId);
+        allow create: if isPlatformOwner()
+          || (isVerified() && request.auth.uid == memberUid && get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid)
+          || (isVerified()
+            && request.auth.uid == memberUid
+            && request.resource.data.inviteId is string
+            && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId))
+            && get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.status == 'pending'
+            && get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.email == request.auth.token.email
+            && request.resource.data.role == get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.role)
+          || (isVerified() && isStoreAdminOrOwner(workspaceId));
+        allow update, delete: if isPlatformOwner()
+          || (isVerified() && isStoreAdminOrOwner(workspaceId) && resource.data.role != 'store_owner');
+      }
+
+      match /invites/{inviteId} {
+        allow read: if isPlatformOwner()
+          || isActiveMember(workspaceId)
+          || (isSignedIn() && request.auth.token.email != null && resource.data.email == request.auth.token.email);
+        allow create, delete: if isPlatformOwner()
+          || (isVerified() && isStoreAdminOrOwner(workspaceId));
+        allow update: if isPlatformOwner()
+          || (isVerified() && isStoreAdminOrOwner(workspaceId))
+          || (isVerified()
+            && request.auth.token.email != null
+            && resource.data.email == request.auth.token.email
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'accepted');
+      }
+
+      match /invoices/{invoiceId} {
+        allow read: if isPlatformOwner() || isStoreAdminOrOwner(workspaceId);
+        allow create, update, delete: if isPlatformOwner();
+      }
+
+      match /aiUsage/{monthId} {
+        allow read: if isPlatformOwner() || isStoreAdminOrOwner(workspaceId);
+        allow write: if isPlatformOwner();
+      }
+
+      match /monthlyAggregates/{monthId} {
+        allow read: if isPlatformOwner() || isActiveMember(workspaceId);
+        allow write: if isPlatformOwner();
+      }
+
+      match /auditLogs/{logId} {
+        allow read: if isPlatformOwner() || isStoreAdminOrOwner(workspaceId);
+        allow create: if isPlatformOwner() || isActiveMember(workspaceId);
+        allow update, delete: if false;
+      }
+
+      // Operational subcollections (scalable per-record docs)
+      match /{subcollection}/{docId} {
+        allow read: if subcollection in [
+          'meta', 'accounts', 'categories', 'products', 'shops',
+          'frequentPayments', 'savingsRecords', 'incomes', 'goals',
+          'expenses', 'sales', 'stockMovements', 'dailyCloses'
+        ] && (isPlatformOwner() || isActiveMember(workspaceId));
+
+        allow create, update: if subcollection in [
+          'meta', 'accounts', 'categories', 'products', 'shops',
+          'frequentPayments', 'savingsRecords', 'incomes', 'goals',
+          'expenses', 'sales', 'stockMovements', 'dailyCloses'
+        ] && (isPlatformOwner() || canWriteLedger(workspaceId));
+
+        allow delete: if subcollection in [
+          'meta', 'accounts', 'categories', 'products', 'shops',
+          'frequentPayments', 'savingsRecords', 'incomes', 'goals',
+          'expenses', 'sales', 'stockMovements', 'dailyCloses'
+        ] && (isPlatformOwner() || (canWriteLedger(workspaceId) && isStoreAdminOrOwner(workspaceId)));
+      }
+    }
+
+    // =========================================================================
+    // Platform Configuration, Email Logs & Support Tickets
+    // =========================================================================
+    match /platform/config {
+      allow read: if true;
+      allow write: if isPlatformOwner();
+    }
+
+    match /platform/emailLogs/entries/{logId} {
+      allow read, write: if isPlatformOwner();
+    }
+
+    match /platform/supportTickets/entries/{ticketId} {
+      allow read: if isPlatformOwner()
+        || (isSignedIn() && resource.data.userUid == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.userUid == request.auth.uid;
+      allow update, delete: if isPlatformOwner();
+    }
+
+    // =========================================================================
+    // Legacy End-to-End Encrypted Private Sync Links (Preserved for Back-Compat)
+    // =========================================================================
     match /privateDatabases/{databaseId}/records/{recordId} {
       allow read, delete: if databaseId.matches('^[a-f0-9]{64}$');
       allow create, update: if databaseId.matches('^[a-f0-9]{64}$')
@@ -13,11 +189,6 @@ service cloud.firestore {
         && request.resource.data.payload is string
         && request.resource.data.payload.size() <= 900000;
     }
-
-    // Future Authenticated User Template (see docs/AUTH_IMPLEMENTATION_GUIDE.md):
-    // match /users/{uid}/records/{recordId} {
-    //   allow read, write: if request.auth != null && request.auth.uid == uid;
-    // }
 
     match /{document=**} { allow read, write: if false; }
   }

@@ -188,6 +188,80 @@ export function totalIncome(incomes: IncomeEntry[]): number {
   return incomes.reduce((sum, entry) => sum + entry.amount, 0);
 }
 
+export interface IncomeLogItem {
+  id: string;
+  kind: "income" | "deposit";
+  amount: number;
+  date: string;
+  note: string;
+  createdAt: number;
+  /** Present for kind "income" only; deposits have no source. */
+  source?: IncomeEntry["source"];
+  accountId: string;
+}
+
+/**
+ * Account that legacy savings deposits were always credited to. Keeping this
+ * explicit lets old deposits and new income entries share one log and one form.
+ */
+export const LEGACY_DEPOSIT_ACCOUNT_ID = "nz";
+
+/**
+ * Builds the single chronological income log shown on both Money Plan and
+ * Accounts. Legacy `savingsRecords` are listed next to `incomes` so no
+ * previously recorded deposit disappears.
+ */
+export function buildIncomeLog(
+  incomes: IncomeEntry[],
+  savingsRecords: SavingsRecord[],
+): IncomeLogItem[] {
+  const incomeItems: IncomeLogItem[] = incomes.map((entry) => ({
+    id: entry.id,
+    kind: "income",
+    amount: entry.amount,
+    date: entry.date,
+    note: entry.note,
+    createdAt: entry.createdAt,
+    source: entry.source,
+    accountId: entry.accountId,
+  }));
+
+  const depositItems: IncomeLogItem[] = savingsRecords.map((record) => ({
+    id: record.id,
+    kind: "deposit",
+    amount: record.amount,
+    date: record.date,
+    note: record.note ?? "",
+    createdAt: record.createdAt,
+    accountId: LEGACY_DEPOSIT_ACCOUNT_ID,
+  }));
+
+  return [...incomeItems, ...depositItems].sort(
+    (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt,
+  );
+}
+
+/**
+ * Every NZD inflow (income entries plus legacy deposits) in the shape the
+ * Reports charts already understand, so reports match the balances.
+ */
+export function combineCreditsForReports(
+  incomes: IncomeEntry[],
+  savingsRecords: SavingsRecord[],
+): SavingsRecord[] {
+  const incomeCredits: SavingsRecord[] = incomes
+    .filter((entry) => entry.currency === "NZD")
+    .map((entry) => ({
+      id: entry.id,
+      amount: entry.amount,
+      date: entry.date,
+      note: entry.note,
+      createdAt: entry.createdAt,
+    }));
+
+  return [...savingsRecords, ...incomeCredits];
+}
+
 export function calculatePersonalCashflow(
   incomes: IncomeEntry[],
   expenses: Expense[],

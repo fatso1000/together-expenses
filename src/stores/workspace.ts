@@ -1,0 +1,869 @@
+import { defineStore } from "pinia";
+import { computed, ref, shallowRef, watch } from "vue";
+import { useAuth } from "@/stores/auth";
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  hasStorePermission,
+  isWorkspaceWriteBlocked,
+  type AiUsageMonth,
+  type AuditLogEntry,
+  type EmailLogEntry,
+  type ManagedAiConfig,
+  type PlatformConfig,
+  type StoreInvoice,
+  type StorePermission,
+  type StoreRole,
+  type SupportTicket,
+  type UserMembershipSummary,
+  type UserProfileDocument,
+  type WorkspaceBanner,
+  type WorkspaceBilling,
+  type WorkspaceDocument,
+  type WorkspaceInvite,
+  type WorkspaceLifecycleStatus,
+  type WorkspaceMember,
+  type WorkspaceNotificationPrefs,
+} from "@/lib/saas-types";
+import {
+  acceptWorkspaceInvite,
+  appendAuditLog,
+  callCloudFunction,
+  createCloudWorkspace,
+  createInvoiceDocument,
+  createSupportTicketDirect,
+  createWorkspaceInvite,
+  fetchAllWorkspaces,
+  fetchPlatformEmailLogs,
+  fetchPlatformSupportTickets,
+  fetchWorkspaceAiUsage,
+  fetchWorkspaceAuditLogs,
+  fetchWorkspaceDoc,
+  fetchWorkspaceInvites,
+  fetchWorkspaceInvoices,
+  fetchWorkspaceMembers,
+  findPendingInvitesForEmail,
+  loadPlatformConfig,
+  loadWorkspaceAppData,
+  markInvoicePaidLocally,
+  pushWorkspaceAppData,
+  removeWorkspaceMember,
+  revokeWorkspaceInvite,
+  savePlatformConfig,
+  updateSupportTicketStatus,
+  updateWorkspaceAdminControl,
+  updateWorkspaceMemberRole,
+  updateWorkspaceNotificationPrefs,
+  upsertUserProfile,
+} from "@/lib/workspace-cloud";
+import type { AppData } from "@/lib/types";
+import { today } from "@/lib/finance";
+import { setManagedAiRuntimeContext } from "@/lib/ai-provider";
+
+const ACTIVE_WORKSPACE_KEY = "together-active-workspace-id";
+
+export interface ImpersonationState {
+  workspaceId: string;
+  workspaceName: string;
+  writeEnabled: boolean;
+  startedAt: number;
+}
+
+export const useWorkspace = defineStore("workspace", () => {
+  const auth = useAuth();
+
+  const platformConfig = ref<PlatformConfig>({ ...DEFAULT_PLATFORM_CONFIG });
+  const userProfile = ref<UserProfileDocument | null>(null);
+  const activeWorkspace = ref<WorkspaceDocument | null>(null);
+  const members = ref<WorkspaceMember[]>([]);
+  const invites = ref<WorkspaceInvite[]>([]);
+  const incomingInvites = ref<WorkspaceInvite[]>([]);
+  const invoices = ref<StoreInvoice[]>([]);
+  const auditLogs = ref<AuditLogEntry[]>([]);
+  const currentMonthAiUsage = ref<AiUsageMonth | null>(null);
+  const impersonation = ref<ImpersonationState | null>(null);
+
+  // Backoffice collections (Platform Owner only)
+  const allWorkspaces = ref<WorkspaceDocument[]>([]);
+  const emailLogs = ref<EmailLogEntry[]>([]);
+  const supportTickets = ref<SupportTicket[]>([]);
+
+  const loading = shallowRef(false);
+  const busy = shallowRef(false);
+  const error = shallowRef("");
+  const lastLoadedAppData = ref<AppData | null>(null);
+
+  const memberships = computed<UserMembershipSummary[]>(() =>
+    Object.values(userProfile.value?.memberships ?? {}),
+  );
+
+  const isPlatformOwner = computed(
+    () =>
+      auth.isPlatformOwner ||
+      userProfile.value?.platformRole === "platform_owner",
+  );
+
+  const activeRole = computed<StoreRole | null>(() => {
+    if (!activeWorkspace.value) return null;
+    if (impersonation.value) {
+      return impersonation.value.writeEnabled ? "store_owner" : "viewer";
+    }
+    const uid = auth.user.uid;
+    const member = members.value.find((m) => m.uid === uid && m.status === "active");
+    if (member) return member.role;
+    const summary = userProfile.value?.memberships?.[activeWorkspace.value.id];
+    if (summary) return summary.role;
+    if (activeWorkspace.value.ownerUid === uid) return "store_owner";
+    return null;
+  });
+
+  const isManagedAiActive = computed(() =>
+    Boolean(
+      activeWorkspace.value?.managedAi?.enabled &&
+        !isWorkspaceWriteBlocked(activeWorkspace.value?.lifecycleStatus),
+    ),
+  );
+
+  const isReadOnlyImpersonation = computed(
+    () => Boolean(impersonation.value && !impersonation.value.writeEnabled),
+  );
+
+  const isLifecycleBlocked = computed(() =>
+    isWorkspaceWriteBlocked(activeWorkspace.value?.lifecycleStatus),
+  );
+
+  const isWriteBlocked = computed(() => {
+    if (!auth.isAuthenticated || !activeWorkspace.value) return false;
+    if (auth.needsEmailVerification) return true;
+    if (isReadOnlyImpersonation.value) return true;
+    if (!impersonation.value && isLifecycleBlocked.value) return true;
+    if (activeRole.value === "viewer") return true;
+    return false;
+  });
+
+  const writeBlockedReason = computed<string>(() => {
+    if (auth.needsEmailVerification) {
+      return "Verify your email address first before saving changes.";
+    }
+    if (isReadOnlyImpersonation.value) {
+      return "Backoffice Read-Only Support Mode is active. Enable Write Access in the top banner to make changes.";
+    }
+    if (activeWorkspace.value?.lifecycleStatus === "suspended") {
+      return "This workspace is suspended due to overdue billing. Contact support to restore access.";
+    }
+    if (activeWorkspace.value?.lifecycleStatus === "read_only") {
+      return "This workspace is in Read-Only grace mode due to an overdue invoice. Pay the open invoice or contact support.";
+    }
+    if (activeRole.value === "viewer") {
+      return "Your role is Viewer (read-only). Contact a store admin to edit records.";
+    }
+    return "";
+  });
+
+  const overdueInvoices = computed(() =>
+    invoices.value.filter((inv) => inv.status === "overdue"),
+  );
+
+  const openInvoices = computed(() =>
+    invoices.value.filter((inv) => inv.status === "open" || inv.status === "overdue"),
+  );
+
+  function can(permission: StorePermission): boolean {
+    if (!auth.isAuthenticated || !activeWorkspace.value) return true;
+    if (isReadOnlyImpersonation.value && permission !== "read_ledger" && permission !== "view_reports") {
+      return false;
+    }
+    return hasStorePermission(
+      activeRole.value,
+      permission,
+      isPlatformOwner.value && !isReadOnlyImpersonation.value,
+    );
+  }
+
+  async function initPlatformConfig() {
+    platformConfig.value = await loadPlatformConfig();
+  }
+
+  async function bootstrapForAuthenticatedUser() {
+    if (!auth.isAuthenticated) {
+      userProfile.value = null;
+      activeWorkspace.value = null;
+      members.value = [];
+      invites.value = [];
+      invoices.value = [];
+      auditLogs.value = [];
+      impersonation.value = null;
+      return;
+    }
+    loading.value = true;
+    error.value = "";
+    try {
+      await initPlatformConfig();
+      const profile = await upsertUserProfile({
+        uid: auth.user.uid,
+        email: auth.user.email ?? "",
+        displayName: auth.user.displayName ?? "",
+        emailVerified: auth.user.emailVerified,
+        platformRole: auth.user.platformRole,
+      });
+      userProfile.value = profile;
+
+      const savedId =
+        typeof localStorage !== "undefined"
+          ? localStorage.getItem(ACTIVE_WORKSPACE_KEY)
+          : null;
+      const targetId =
+        (savedId && profile.memberships?.[savedId] ? savedId : null) ||
+        profile.defaultWorkspaceId ||
+        Object.keys(profile.memberships ?? {})[0] ||
+        null;
+
+      if (targetId) {
+        await selectWorkspace(targetId);
+      }
+      if (auth.user.email && auth.user.emailVerified) {
+        incomingInvites.value = await findPendingInvitesForEmail(auth.user.email).catch(
+          () => [],
+        );
+      } else {
+        incomingInvites.value = [];
+      }
+    } catch (reason) {
+      error.value =
+        reason instanceof Error ? reason.message : "Failed to load workspace.";
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function selectWorkspace(
+    workspaceId: string,
+  ): Promise<AppData | null> {
+    loading.value = true;
+    error.value = "";
+    try {
+      const ws = await fetchWorkspaceDoc(workspaceId);
+      if (!ws) {
+        throw new Error("Workspace not found or access denied.");
+      }
+      activeWorkspace.value = ws;
+      if (typeof localStorage !== "undefined" && !impersonation.value) {
+        localStorage.setItem(ACTIVE_WORKSPACE_KEY, workspaceId);
+      }
+      const currentMonth = today().slice(0, 7);
+      const [wsMembers, wsInvites, wsInvoices, wsAudit, wsAiUsage, appData] =
+        await Promise.all([
+          fetchWorkspaceMembers(workspaceId).catch(() => []),
+          fetchWorkspaceInvites(workspaceId).catch(() => []),
+          fetchWorkspaceInvoices(workspaceId).catch(() => []),
+          fetchWorkspaceAuditLogs(workspaceId).catch(() => []),
+          fetchWorkspaceAiUsage(workspaceId, currentMonth).catch(() => null),
+          loadWorkspaceAppData(workspaceId),
+        ]);
+      members.value = wsMembers;
+      invites.value = wsInvites;
+      invoices.value = wsInvoices;
+      auditLogs.value = wsAudit;
+      currentMonthAiUsage.value = wsAiUsage;
+      lastLoadedAppData.value = appData;
+      return appData;
+    } catch (reason) {
+      error.value =
+        reason instanceof Error ? reason.message : "Could not open workspace.";
+      return null;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function createNewWorkspaceFromData(params: {
+    initialData: AppData;
+    planId?: string;
+    billingEmail?: string;
+  }): Promise<WorkspaceDocument> {
+    if (!auth.isAuthenticated) {
+      throw new Error("Sign in first to create a cloud workspace.");
+    }
+    if (auth.needsEmailVerification) {
+      throw new Error("Verify your email address before creating a cloud workspace.");
+    }
+    const plan = platformConfig.value.pricingPlans.find(
+      (p) => p.id === params.planId,
+    );
+    const created = await createCloudWorkspace({
+      ownerUid: auth.user.uid,
+      ownerEmail: auth.user.email ?? "",
+      ownerDisplayName: auth.user.displayName ?? "",
+      initialData: params.initialData,
+      planId: plan?.id,
+      planName: plan?.name,
+      monthlyBaseCents: plan?.monthlyPriceCents,
+      billingEmail: params.billingEmail,
+      trialDays: plan?.trialDays ?? platformConfig.value.defaultTrialDays,
+      graceDays: platformConfig.value.defaultGraceDays,
+    });
+    if (userProfile.value) {
+      userProfile.value = {
+        ...userProfile.value,
+        defaultWorkspaceId: created.id,
+        memberships: {
+          ...userProfile.value.memberships,
+          [created.id]: {
+            workspaceId: created.id,
+            workspaceName: created.name,
+            mode: created.mode,
+            role: "store_owner",
+            lifecycleStatus: created.lifecycleStatus,
+          },
+        },
+      };
+    }
+    activeWorkspace.value = created;
+    lastLoadedAppData.value = params.initialData;
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(ACTIVE_WORKSPACE_KEY, created.id);
+    }
+    return created;
+  }
+
+  async function persistAppDataToCloud(nextData: AppData): Promise<void> {
+    if (!auth.isAuthenticated || !activeWorkspace.value) return;
+    if (isWriteBlocked.value) {
+      throw new Error(writeBlockedReason.value || "Write access is blocked.");
+    }
+    await pushWorkspaceAppData(
+      activeWorkspace.value.id,
+      nextData,
+      lastLoadedAppData.value ?? undefined,
+    );
+    lastLoadedAppData.value = nextData;
+  }
+
+  async function recordAudit(action: string, targetType: string, summary: string, targetId?: string) {
+    if (!auth.isAuthenticated || !activeWorkspace.value) return;
+    await appendAuditLog({
+      workspaceId: activeWorkspace.value.id,
+      actorUid: auth.user.uid,
+      actorEmail: auth.user.email ?? "unknown",
+      ...(impersonation.value
+        ? {
+            impersonatedByUid: auth.user.uid,
+            impersonatedByEmail: auth.user.email ?? "platform_owner",
+          }
+        : {}),
+      action,
+      targetType,
+      ...(targetId ? { targetId } : {}),
+      summary,
+    });
+  }
+
+  // Team Management
+  async function inviteMember(email: string, role: StoreRole) {
+    if (!activeWorkspace.value) throw new Error("No active workspace.");
+    busy.value = true;
+    try {
+      const invite = await createWorkspaceInvite({
+        workspaceId: activeWorkspace.value.id,
+        workspaceName: activeWorkspace.value.name,
+        email,
+        role,
+        invitedByUid: auth.user.uid,
+        invitedByEmail: auth.user.email ?? "",
+      });
+      invites.value = [invite, ...invites.value];
+      await recordAudit("invite_member", "invite", `Invited ${invite.email} as ${role}`, invite.id);
+      // Best-effort email dispatch via Cloud Function
+      await callCloudFunction("sendStoreEmail", {
+        workspaceId: activeWorkspace.value.id,
+        to: [invite.email],
+        template: "team_invite",
+        subject: `You're invited to ${activeWorkspace.value.name}`,
+        data: {
+          workspaceName: activeWorkspace.value.name,
+          role,
+          invitedBy: auth.user.email ?? "Store Admin",
+          appUrl: typeof window !== "undefined" ? window.location.origin : "",
+        },
+      }).catch(() => {});
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function revokeInvite(inviteId: string) {
+    if (!activeWorkspace.value) return;
+    await revokeWorkspaceInvite(activeWorkspace.value.id, inviteId);
+    invites.value = invites.value.map((inv) =>
+      inv.id === inviteId ? { ...inv, status: "revoked" } : inv,
+    );
+    await recordAudit("revoke_invite", "invite", `Revoked invite ${inviteId}`, inviteId);
+  }
+
+  async function acceptIncomingInvite(invite: WorkspaceInvite): Promise<AppData | null> {
+    if (!auth.isAuthenticated || auth.needsEmailVerification) {
+      throw new Error("Verify your email address before joining a store.");
+    }
+    busy.value = true;
+    try {
+      await acceptWorkspaceInvite({
+        invite,
+        uid: auth.user.uid,
+        email: auth.user.email ?? "",
+        displayName: auth.user.displayName ?? "",
+      });
+      incomingInvites.value = incomingInvites.value.filter((i) => i.id !== invite.id);
+      if (userProfile.value) {
+        userProfile.value = {
+          ...userProfile.value,
+          memberships: {
+            ...userProfile.value.memberships,
+            [invite.workspaceId]: {
+              workspaceId: invite.workspaceId,
+              workspaceName: invite.workspaceName,
+              mode: "business",
+              role: invite.role,
+              lifecycleStatus: "active",
+            },
+          },
+        };
+      }
+      return await selectWorkspace(invite.workspaceId);
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function changeMemberRole(memberUid: string, role: StoreRole) {
+    if (!activeWorkspace.value) return;
+    await updateWorkspaceMemberRole(activeWorkspace.value.id, memberUid, role);
+    members.value = members.value.map((m) =>
+      m.uid === memberUid ? { ...m, role, updatedAt: Date.now() } : m,
+    );
+    await recordAudit("change_role", "member", `Changed member ${memberUid} role to ${role}`, memberUid);
+  }
+
+  async function removeMember(memberUid: string) {
+    if (!activeWorkspace.value) return;
+    await removeWorkspaceMember(activeWorkspace.value.id, memberUid);
+    members.value = members.value.filter((m) => m.uid !== memberUid);
+    await recordAudit("remove_member", "member", `Removed member ${memberUid}`, memberUid);
+  }
+
+  async function saveNotificationPreferences(
+    prefs: WorkspaceNotificationPrefs,
+    billingEmail?: string,
+  ) {
+    if (!activeWorkspace.value) return;
+    await updateWorkspaceNotificationPrefs(activeWorkspace.value.id, prefs, billingEmail);
+    activeWorkspace.value = {
+      ...activeWorkspace.value,
+      notificationPrefs: prefs,
+      billing: {
+        ...activeWorkspace.value.billing,
+        ...(billingEmail !== undefined ? { billingEmail: billingEmail.trim() } : {}),
+      },
+    };
+  }
+
+  // =========================================================================
+  // Platform Owner Backoffice & Safe Impersonation
+  // =========================================================================
+
+  async function loadBackofficeData() {
+    if (!isPlatformOwner.value) return;
+    loading.value = true;
+    error.value = "";
+    try {
+      const [wsList, logs, tickets, cfg] = await Promise.all([
+        fetchAllWorkspaces(),
+        fetchPlatformEmailLogs().catch(() => []),
+        fetchPlatformSupportTickets().catch(() => []),
+        loadPlatformConfig(),
+      ]);
+      allWorkspaces.value = wsList;
+      emailLogs.value = logs;
+      supportTickets.value = tickets;
+      platformConfig.value = cfg;
+    } catch (reason) {
+      error.value =
+        reason instanceof Error ? reason.message : "Failed to load backoffice data.";
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function enterImpersonation(
+    workspaceId: string,
+    writeEnabled = false,
+  ): Promise<AppData | null> {
+    if (!isPlatformOwner.value) {
+      throw new Error("Platform Owner access required.");
+    }
+    const ws =
+      allWorkspaces.value.find((w) => w.id === workspaceId) ??
+      (await fetchWorkspaceDoc(workspaceId));
+    if (!ws) throw new Error("Store not found.");
+
+    impersonation.value = {
+      workspaceId: ws.id,
+      workspaceName: ws.name,
+      writeEnabled,
+      startedAt: Date.now(),
+    };
+    const loaded = await selectWorkspace(ws.id);
+    await recordAudit(
+      "backoffice_impersonate_start",
+      "workspace",
+      `Platform Owner opened store in ${writeEnabled ? "Write" : "Read-Only"} mode`,
+      ws.id,
+    );
+    return loaded;
+  }
+
+  function toggleImpersonationWrite() {
+    if (!impersonation.value || !isPlatformOwner.value) return;
+    impersonation.value = {
+      ...impersonation.value,
+      writeEnabled: !impersonation.value.writeEnabled,
+    };
+    void recordAudit(
+      "backoffice_impersonate_toggle_write",
+      "workspace",
+      `Platform Owner switched impersonation to ${impersonation.value.writeEnabled ? "Write Enabled" : "Read-Only"}`,
+      impersonation.value.workspaceId,
+    );
+  }
+
+  function exitImpersonation() {
+    if (impersonation.value) {
+      void recordAudit(
+        "backoffice_impersonate_exit",
+        "workspace",
+        "Platform Owner exited store session",
+        impersonation.value.workspaceId,
+      );
+    }
+    impersonation.value = null;
+  }
+
+  async function adminUpdateWorkspace(
+    workspaceId: string,
+    patch: {
+      lifecycleStatus?: WorkspaceLifecycleStatus;
+      billing?: Partial<WorkspaceBilling>;
+      managedAi?: Partial<ManagedAiConfig>;
+      supportBanner?: WorkspaceBanner | null;
+    },
+  ) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await updateWorkspaceAdminControl(workspaceId, patch);
+    allWorkspaces.value = allWorkspaces.value.map((ws) => {
+      if (ws.id !== workspaceId) return ws;
+      return {
+        ...ws,
+        ...(patch.lifecycleStatus ? { lifecycleStatus: patch.lifecycleStatus } : {}),
+        ...(patch.supportBanner !== undefined ? { supportBanner: patch.supportBanner } : {}),
+        billing: patch.billing ? { ...ws.billing, ...patch.billing } : ws.billing,
+        managedAi: patch.managedAi ? { ...ws.managedAi, ...patch.managedAi } : ws.managedAi,
+        updatedAt: Date.now(),
+      };
+    });
+    if (activeWorkspace.value?.id === workspaceId) {
+      const updated = allWorkspaces.value.find((w) => w.id === workspaceId);
+      if (updated) activeWorkspace.value = updated;
+    }
+  }
+
+  async function adminAssignUser(params: {
+    workspaceId: string;
+    email: string;
+    role: StoreRole;
+  }) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    return callCloudFunction("adminAssignUserToStore", params);
+  }
+
+  async function adminCreateAndSendInvoice(params: {
+    workspace: WorkspaceDocument;
+    period: string;
+    dueDate: string;
+    sendEmail: boolean;
+  }): Promise<StoreInvoice> {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    const now = Date.now();
+    const baseCents = params.workspace.billing.monthlyBaseCents;
+    const aiCents = params.workspace.managedAi.enabled
+      ? params.workspace.managedAi.extraMonthlyFeeCents
+      : 0;
+    const lineItems = [
+      {
+        description: `${params.workspace.billing.planName} Monthly Subscription (${params.period})`,
+        quantity: 1,
+        unitPriceCents: baseCents,
+        totalCents: baseCents,
+      },
+      ...(aiCents > 0
+        ? [
+            {
+              description: `Managed AI Add-On (${params.workspace.managedAi.model})`,
+              quantity: 1,
+              unitPriceCents: aiCents,
+              totalCents: aiCents,
+            },
+          ]
+        : []),
+    ];
+    const totalCents = lineItems.reduce((sum, item) => sum + item.totalCents, 0);
+    const gstCents = Math.round((totalCents * 15) / 115);
+    const subtotalCents = totalCents - gstCents;
+    const invoice: StoreInvoice = {
+      id: crypto.randomUUID(),
+      workspaceId: params.workspace.id,
+      workspaceName: params.workspace.name,
+      invoiceNumber: `INV-${params.period.replace("-", "")}-${Math.floor(1000 + Math.random() * 9000)}`,
+      period: params.period,
+      issuedDate: today(),
+      dueDate: params.dueDate,
+      currency: params.workspace.billing.currency || "NZD",
+      lineItems,
+      subtotalCents,
+      gstCents,
+      totalCents,
+      status: "open",
+      createdAt: now,
+      updatedAt: now,
+    };
+    await createInvoiceDocument(invoice);
+    if (activeWorkspace.value?.id === params.workspace.id) {
+      invoices.value = [invoice, ...invoices.value];
+    }
+    if (params.sendEmail && params.workspace.billing.billingEmail) {
+      await callCloudFunction("sendStoreEmail", {
+        workspaceId: params.workspace.id,
+        to: [params.workspace.billing.billingEmail],
+        template: "monthly_invoice",
+        subject: `Invoice ${invoice.invoiceNumber} — ${params.workspace.name}`,
+        data: { invoice, bank: platformConfig.value },
+      }).catch(() => {});
+    }
+    return invoice;
+  }
+
+  async function adminRecordClientPayment(params: {
+    workspaceId: string;
+    workspaceName: string;
+    billingEmail: string;
+    invoiceId: string;
+    invoiceNumber: string;
+    amountCents: number;
+    paymentMethod: NonNullable<StoreInvoice["paymentMethod"]>;
+    paymentReference?: string;
+    notes?: string;
+    sendReceipt: boolean;
+  }) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await markInvoicePaidLocally({
+      workspaceId: params.workspaceId,
+      invoiceId: params.invoiceId,
+      paymentMethod: params.paymentMethod,
+      paymentReference: params.paymentReference,
+      notes: params.notes,
+    });
+    allWorkspaces.value = allWorkspaces.value.map((ws) =>
+      ws.id === params.workspaceId
+        ? {
+            ...ws,
+            lifecycleStatus: "active",
+            billing: {
+              ...ws.billing,
+              overdueDays: 0,
+              lastPaidAt: Date.now(),
+            },
+          }
+        : ws,
+    );
+    if (activeWorkspace.value?.id === params.workspaceId) {
+      invoices.value = invoices.value.map((inv) =>
+        inv.id === params.invoiceId
+          ? {
+              ...inv,
+              status: "paid",
+              paidAt: Date.now(),
+              paymentMethod: params.paymentMethod,
+              paymentReference: params.paymentReference,
+            }
+          : inv,
+      );
+    }
+    if (params.sendReceipt && params.billingEmail) {
+      await callCloudFunction("sendStoreEmail", {
+        workspaceId: params.workspaceId,
+        to: [params.billingEmail],
+        template: "payment_receipt",
+        subject: `Payment Received — ${params.invoiceNumber}`,
+        data: {
+          workspaceName: params.workspaceName,
+          invoiceNumber: params.invoiceNumber,
+          amountCents: params.amountCents,
+          paymentMethod: params.paymentMethod,
+          paymentReference: params.paymentReference,
+        },
+      }).catch(() => {});
+    }
+  }
+
+  async function adminSendStoreAlert(params: {
+    workspaceId: string;
+    to: string[];
+    subject: string;
+    message: string;
+    template: "store_alert" | "overdue_warning";
+  }) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await callCloudFunction("sendStoreEmail", {
+      workspaceId: params.workspaceId,
+      to: params.to,
+      template: params.template,
+      subject: params.subject,
+      data: { message: params.message },
+    });
+  }
+
+  async function adminExportWorkspaceJson(workspaceId: string): Promise<string> {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    const full = await loadWorkspaceAppData(workspaceId, { fullExport: true });
+    return JSON.stringify(full, null, 2);
+  }
+
+  async function updateGlobalPlatformConfig(next: PlatformConfig) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await savePlatformConfig(next);
+    platformConfig.value = { ...next, updatedAt: Date.now() };
+  }
+
+  async function submitSupportRequest(input: {
+    subject: string;
+    category: SupportTicket["category"];
+    message: string;
+    contactEmail?: string;
+  }) {
+    const email = input.contactEmail?.trim() || auth.user.email || "guest@local";
+    try {
+      await callCloudFunction("submitSupportTicket", {
+        workspaceId: activeWorkspace.value?.id,
+        workspaceName: activeWorkspace.value?.name,
+        userEmail: email,
+        subject: input.subject.trim(),
+        category: input.category,
+        message: input.message.trim(),
+      });
+    } catch {
+      if (auth.isAuthenticated) {
+        await createSupportTicketDirect({
+          workspaceId: activeWorkspace.value?.id,
+          workspaceName: activeWorkspace.value?.name,
+          userUid: auth.user.uid,
+          userEmail: email,
+          subject: input.subject.trim(),
+          category: input.category,
+          message: input.message.trim(),
+        });
+      }
+    }
+  }
+
+  async function setTicketStatus(ticketId: string, status: SupportTicket["status"]) {
+    if (!isPlatformOwner.value) return;
+    await updateSupportTicketStatus(ticketId, status);
+    supportTickets.value = supportTickets.value.map((t) =>
+      t.id === ticketId ? { ...t, status, updatedAt: Date.now() } : t,
+    );
+  }
+
+  watch(
+    () => [activeWorkspace.value, isManagedAiActive.value] as const,
+    ([ws, managed]) => {
+      if (ws && managed) {
+        setManagedAiRuntimeContext({
+          enabled: true,
+          workspaceId: ws.id,
+          provider: ws.managedAi.provider,
+          model: ws.managedAi.model,
+        });
+      } else {
+        setManagedAiRuntimeContext(null);
+      }
+    },
+    { immediate: true },
+  );
+
+  watch(
+    () => [auth.isAuthenticated, auth.user.uid, auth.user.emailVerified] as const,
+    ([authenticated]) => {
+      if (authenticated) {
+        void bootstrapForAuthenticatedUser();
+      } else {
+        userProfile.value = null;
+        activeWorkspace.value = null;
+        impersonation.value = null;
+      }
+    },
+    { immediate: true },
+  );
+
+  return {
+    platformConfig,
+    userProfile,
+    memberships,
+    activeWorkspace,
+    activeRole,
+    isPlatformOwner,
+    isManagedAiActive,
+    isReadOnlyImpersonation,
+    isLifecycleBlocked,
+    isWriteBlocked,
+    writeBlockedReason,
+    impersonation,
+    members,
+    invites,
+    incomingInvites,
+    invoices,
+    overdueInvoices,
+    openInvoices,
+    auditLogs,
+    currentMonthAiUsage,
+    lastLoadedAppData,
+    allWorkspaces,
+    emailLogs,
+    supportTickets,
+    loading,
+    busy,
+    error,
+    can,
+    initPlatformConfig,
+    bootstrapForAuthenticatedUser,
+    selectWorkspace,
+    createNewWorkspaceFromData,
+    persistAppDataToCloud,
+    recordAudit,
+    inviteMember,
+    revokeInvite,
+    acceptIncomingInvite,
+    changeMemberRole,
+    removeMember,
+    saveNotificationPreferences,
+    loadBackofficeData,
+    enterImpersonation,
+    toggleImpersonationWrite,
+    exitImpersonation,
+    adminUpdateWorkspace,
+    adminAssignUser,
+    adminCreateAndSendInvoice,
+    adminRecordClientPayment,
+    adminSendStoreAlert,
+    adminExportWorkspaceJson,
+    updateGlobalPlatformConfig,
+    submitSupportRequest,
+    setTicketStatus,
+  };
+});

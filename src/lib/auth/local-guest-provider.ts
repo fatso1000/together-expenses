@@ -27,13 +27,15 @@ export function createGuestUser(): AuthUser {
     email: null,
     displayName: "Local Device",
     photoURL: null,
+    emailVerified: true,
+    platformRole: "user",
     isAnonymous: true,
     provider: "guest",
   };
 }
 
 /**
- * Active zero-login provider used today.
+ * Active zero-login provider used when VITE_ENABLE_AUTH is unset/false.
  * Keeps the app 100% local-first with zero network calls or login walls.
  */
 export class LocalGuestAuthProvider implements AuthProviderAdapter {
@@ -61,20 +63,32 @@ export class LocalGuestAuthProvider implements AuthProviderAdapter {
 
   async signInWithEmail(_credentials: EmailPasswordCredentials): Promise<AuthUser> {
     throw new Error(
-      "User login is not enabled yet. Set VITE_ENABLE_AUTH=true and follow docs/AUTH_IMPLEMENTATION_GUIDE.md.",
+      "User login is not enabled yet. Set VITE_ENABLE_AUTH=true and follow SETUP.md.",
     );
   }
 
   async signUpWithEmail(_credentials: EmailPasswordCredentials): Promise<AuthUser> {
     throw new Error(
-      "User accounts are not enabled yet. Set VITE_ENABLE_AUTH=true and follow docs/AUTH_IMPLEMENTATION_GUIDE.md.",
+      "User accounts are not enabled yet. Set VITE_ENABLE_AUTH=true and follow SETUP.md.",
     );
   }
 
   async signInWithGoogle(): Promise<AuthUser> {
     throw new Error(
-      "Google Sign-In is not enabled yet. Set VITE_ENABLE_AUTH=true and follow docs/AUTH_IMPLEMENTATION_GUIDE.md.",
+      "Google Sign-In is not enabled yet. Set VITE_ENABLE_AUTH=true and follow SETUP.md.",
     );
+  }
+
+  async sendEmailVerification(): Promise<void> {
+    // Local guest accounts require no email confirmation
+  }
+
+  async reloadUser(): Promise<AuthUser> {
+    return this.user;
+  }
+
+  async sendPasswordReset(_email: string): Promise<void> {
+    throw new Error("Password reset requires Firebase Authentication (VITE_ENABLE_AUTH=true).");
   }
 
   async signOut(): Promise<AuthUser> {

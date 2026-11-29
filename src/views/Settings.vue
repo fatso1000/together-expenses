@@ -120,7 +120,11 @@
                   <Wallet :size="22" />
                 </div>
                 <Tag
-                  :value="store.displayMoney(store.totalMoney)"
+                  :value="
+                    store.isBusinessMode
+                      ? store.displayMoney(store.businessTotalCash)
+                      : store.displayMoney(store.totalMoney)
+                  "
                   severity="secondary"
                   class="text-xs! font-heading tabular-nums"
                 />
@@ -128,15 +132,41 @@
 
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <h3 class="text-sm sm:text-base font-semibold m-0 text-text">{{ t("settings.accountsSetup") }}</h3>
+                  <h3 class="text-sm sm:text-base font-semibold m-0 text-text">
+                    {{
+                      store.isBusinessMode
+                        ? t("business.nav.businessSetup")
+                        : t("settings.accountsSetup")
+                    }}
+                  </h3>
                   <ChevronRight class="shrink-0 text-muted transition-transform group-hover:translate-x-1 group-hover:text-text" :size="17" />
                 </div>
                 <p class="text-xs text-muted m-0 leading-relaxed line-clamp-2">
-                  {{ t("settings.accountsDescription") }}
+                  {{
+                    store.isBusinessMode
+                      ? t("business.accounts.sectionSubtitle")
+                      : t("settings.accountsDescription")
+                  }}
                 </p>
               </div>
 
-              <div class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8 tabular-nums">
+              <div
+                v-if="store.isBusinessMode"
+                class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8 tabular-nums gap-2"
+              >
+                <span class="truncate">
+                  {{ store.businessAccountBalances[0]?.account.name || t("business.accounts.cashTill") }}:
+                  {{ store.displayMoney(store.businessAccountBalances[0]?.currentBalanceCents ?? 0) }}
+                </span>
+                <span class="text-accent truncate">
+                  {{ store.businessAccountBalances[1]?.account.name || t("business.accounts.businessBank") }}:
+                  {{ store.displayMoney(store.businessAccountBalances[1]?.currentBalanceCents ?? 0) }}
+                </span>
+              </div>
+              <div
+                v-else
+                class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8 tabular-nums"
+              >
                 <span>{{ t("accounts.globalShort") }}: {{ store.displayMoney(store.globalBalance) }}</span>
                 <span class="text-accent">{{ t("accounts.nzShort") }}: {{ store.displayMoney(store.nzBalance) }}</span>
               </div>
@@ -207,17 +237,128 @@
 
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <h3 class="text-sm sm:text-base font-semibold m-0 text-text">{{ t("frequent.title") }}</h3>
+                  <h3 class="text-sm sm:text-base font-semibold m-0 text-text">
+                    {{ store.isBusinessMode ? t("business.overhead.title") : t("frequent.title") }}
+                  </h3>
                   <ChevronRight class="shrink-0 text-muted transition-transform group-hover:translate-x-1 group-hover:text-text" :size="17" />
                 </div>
                 <p class="text-xs text-muted m-0 leading-relaxed line-clamp-2">
-                  {{ t("frequent.subtitle") }}
+                  {{ store.isBusinessMode ? t("business.overhead.subtitle") : t("frequent.subtitle") }}
                 </p>
               </div>
 
               <div class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8 tabular-nums">
                 <span>{{ t("frequent.weeklyCommitment") }}</span>
                 <strong class="text-text">{{ store.displayMoney(store.frequentWeeklyCommitment) }}</strong>
+              </div>
+            </div>
+          </template>
+        </Card>
+      </RouterLink>
+
+      <!-- Business Billing & Invoices Card -->
+      <RouterLink
+        v-if="store.isBusinessMode"
+        to="/settings/billing"
+        class="block text-inherit no-underline group"
+      >
+        <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
+          <template #content>
+            <div class="flex flex-col justify-between gap-4 h-full">
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center justify-center w-11 h-11 rounded-xl bg-black/25 border border-white/8 text-accent shrink-0">
+                  <CreditCard :size="22" />
+                </div>
+                <Tag
+                  :value="t(`billing.status.${workspace.activeWorkspace?.lifecycleStatus ?? 'trial'}`)"
+                  :severity="workspace.overdueInvoices.length ? 'danger' : 'info'"
+                  class="text-[10px]! uppercase"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-sm sm:text-base font-semibold m-0 text-text">{{ t("nav.settingsBilling") }}</h3>
+                  <ChevronRight class="shrink-0 text-muted transition-transform group-hover:translate-x-1 group-hover:text-text" :size="17" />
+                </div>
+                <p class="text-xs text-muted m-0 leading-relaxed line-clamp-2">
+                  {{ t("billing.planOverviewSubtitle") }}
+                </p>
+              </div>
+
+              <div class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8 tabular-nums">
+                <span>{{ workspace.activeWorkspace?.billing.planName || "Small Shop" }}</span>
+                <strong class="text-accent">
+                  {{ store.displayMoney(workspace.activeWorkspace?.billing.monthlyBaseCents ?? 2900) }}/{{ t("billing.perMonth") }}
+                </strong>
+              </div>
+            </div>
+          </template>
+        </Card>
+      </RouterLink>
+
+      <!-- Business Team & Access Card -->
+      <RouterLink
+        v-if="store.isBusinessMode"
+        to="/settings/team"
+        class="block text-inherit no-underline group"
+      >
+        <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
+          <template #content>
+            <div class="flex flex-col justify-between gap-4 h-full">
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center justify-center w-11 h-11 rounded-xl bg-black/25 border border-white/8 text-accent shrink-0">
+                  <Users :size="22" />
+                </div>
+                <Tag
+                  :value="`${workspace.members.length || 1} ${t('team.usersCount')}`"
+                  severity="secondary"
+                  class="text-[10px]!"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-sm sm:text-base font-semibold m-0 text-text">{{ t("nav.settingsTeam") }}</h3>
+                  <ChevronRight class="shrink-0 text-muted transition-transform group-hover:translate-x-1 group-hover:text-text" :size="17" />
+                </div>
+                <p class="text-xs text-muted m-0 leading-relaxed line-clamp-2">
+                  {{ t("team.inviteSubtitle") }}
+                </p>
+              </div>
+
+              <div class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8">
+                <span>{{ t("team.rolesSummary") }}</span>
+              </div>
+            </div>
+          </template>
+        </Card>
+      </RouterLink>
+
+      <!-- Docs & Support Visual Card -->
+      <RouterLink to="/docs" class="block text-inherit no-underline group">
+        <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
+          <template #content>
+            <div class="flex flex-col justify-between gap-4 h-full">
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center justify-center w-11 h-11 rounded-xl bg-black/25 border border-white/8 text-accent shrink-0">
+                  <BookOpen :size="22" />
+                </div>
+                <Tag :value="t('support.whatsappBadge')" severity="success" class="text-[10px]!" />
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-sm sm:text-base font-semibold m-0 text-text">{{ t("docs.navTitle") }}</h3>
+                  <ChevronRight class="shrink-0 text-muted transition-transform group-hover:translate-x-1 group-hover:text-text" :size="17" />
+                </div>
+                <p class="text-xs text-muted m-0 leading-relaxed line-clamp-2">
+                  {{ t("docs.subtitle") }}
+                </p>
+              </div>
+
+              <div class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8">
+                <span>{{ t("support.emailSupport") }} & WhatsApp</span>
               </div>
             </div>
           </template>
@@ -273,18 +414,23 @@ import {
   ChevronRight,
   Languages,
   Palette,
+  CreditCard,
+  Users,
+  BookOpen,
 } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import Tag from "primevue/tag";
 import AiProviderIcon from "@/components/icons/AiProviderIcon.vue";
 import { useExpenses } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { AI_PROVIDERS, getActiveProviderDisplay } from "@/lib/ai-provider";
 import { BACKGROUND_PRESETS } from "@/lib/dashboard-layout";
 import { useI18n } from "@/lib/i18n";
 
 const store = useExpenses();
+const workspace = useWorkspace();
 const uiPrefs = useUiPreferences();
 const { t, locale, toggleLocale } = useI18n();
 

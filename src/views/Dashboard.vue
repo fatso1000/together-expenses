@@ -4,25 +4,6 @@
 
   <!-- Personal Mode Dashboard -->
   <template v-else>
-    <!-- Compact Weekly Limit Alert when Exceeded -->
-    <Message
-      v-if="isOverWeeklyLimit"
-      severity="error"
-      :closable="false"
-      class="mb-3"
-    >
-      <div class="flex items-center gap-2 text-xs">
-        <AlertCircle :size="16" class="shrink-0" />
-        <span>
-          {{
-            t("dashboard.overWeeklyLimit", {
-              amount: store.displayMoney(store.weekTotal - store.weeklyLimit),
-            })
-          }}
-        </span>
-      </div>
-    </Message>
-
     <!-- User-customizable Homepage Widget Stack -->
     <div class="grid min-w-0">
       <template v-for="widgetId in ui.visibleWidgets" :key="widgetId">

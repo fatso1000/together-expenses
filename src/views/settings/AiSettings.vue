@@ -1,5 +1,55 @@
 <template>
   <div class="space-y-5">
+    <!-- Included AI Status Notice (when Platform Owner enabled Managed AI for this store) -->
+    <Message
+      v-if="workspace.isManagedAiActive"
+      severity="success"
+      :closable="false"
+    >
+      <div class="flex items-start gap-2.5 text-xs">
+        <ShieldCheck :size="16" class="shrink-0 mt-0.5" />
+        <div class="space-y-0.5">
+          <strong class="block font-semibold">{{ t("aiSettings.managedActiveTitle") }}</strong>
+          <span>{{ t("aiSettings.managedActiveDesc") }}</span>
+        </div>
+      </div>
+    </Message>
+
+    <!-- Owner-Supported Managed AI Control (STRICTLY HIDDEN UNLESS PLATFORM OWNER) -->
+    <Card
+      v-if="workspace.isPlatformOwner && workspace.activeWorkspace"
+      class="border-[var(--success-border)]!"
+    >
+      <template #content>
+        <div class="space-y-3.5">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <strong class="block text-sm font-bold text-text">
+                {{ t("admin.managedAiTitle") }}
+              </strong>
+              <p class="text-xs text-muted m-0">
+                {{ t("admin.managedAiHint") }}
+              </p>
+            </div>
+            <ToggleSwitch
+              :modelValue="Boolean(workspace.activeWorkspace.managedAi?.enabled)"
+              @update:modelValue="toggleOwnerManagedAi"
+            />
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted pt-2 border-t border-white/8">
+            <span>
+              {{ workspace.activeWorkspace.managedAi?.provider || "gemini" }} ·
+              {{ workspace.activeWorkspace.managedAi?.model || "gemini-2.5-flash" }} ·
+              Fee: ${{ ((workspace.activeWorkspace.managedAi?.extraMonthlyFeeCents ?? 0) / 100).toFixed(2) }}/mo
+            </span>
+            <RouterLink to="/admin" class="text-accent font-semibold no-underline hover:underline">
+              {{ t("admin.manageInBackoffice") }}
+            </RouterLink>
+          </div>
+        </div>
+      </template>
+    </Card>
+
     <!-- Provider Selection Hub -->
     <Card :aria-label="t('aiSettings.title')">
       <template #content>
@@ -321,6 +371,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, shallowRef } from "vue";
+import { RouterLink } from "vue-router";
 import {
   RefreshCw,
   Check,
@@ -338,8 +389,10 @@ import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import Password from "primevue/password";
 import Tag from "primevue/tag";
+import ToggleSwitch from "primevue/toggleswitch";
 import AiProviderIcon from "@/components/icons/AiProviderIcon.vue";
 import { useExpenses, friendlyError } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import {
   AI_PROVIDERS,
   checkAiConnection,
@@ -354,7 +407,28 @@ import {
 import { t } from "@/lib/i18n";
 
 const store = useExpenses();
+const workspace = useWorkspace();
 const isDesktop = isLocalDesktopRuntime();
+
+async function toggleOwnerManagedAi(enabled: boolean) {
+  if (!workspace.activeWorkspace || !workspace.isPlatformOwner) return;
+  try {
+    const fee = workspace.activeWorkspace.managedAi?.extraMonthlyFeeCents || 1900;
+    await workspace.adminUpdateWorkspace(workspace.activeWorkspace.id, {
+      managedAi: {
+        enabled,
+        extraMonthlyFeeCents: fee,
+        updatedAt: Date.now(),
+      },
+      billing: {
+        aiAddonCents: enabled ? fee : 0,
+      },
+    });
+    store.message = t("admin.managedAiSavedToast");
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  }
+}
 
 const initial = getAiConfig();
 const draft = reactive<AiProviderSettings>({

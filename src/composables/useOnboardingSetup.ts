@@ -42,6 +42,7 @@ export type OnboardingStepId =
   | "business_accounts"
   | "business_catalog"
   | "business_overhead"
+  | "business_billing"
   | "review";
 
 export interface OnboardingBudgetRow {
@@ -63,6 +64,7 @@ export const BUSINESS_ONBOARDING_STEPS: OnboardingStepId[] = [
   "business_accounts",
   "business_catalog",
   "business_overhead",
+  "business_billing",
   "review",
 ];
 
@@ -129,6 +131,8 @@ export function useOnboardingSetup() {
     eftposInitial: "",
     includeStarterCatalog: true,
     loadBusinessDemo: false,
+    billingPlanId: "small-shop",
+    billingEmail: "",
   });
 
   // Custom Categories (shared)
@@ -395,9 +399,12 @@ export function useOnboardingSetup() {
           },
         ];
 
+        const validBizAccountIds = new Set(accountsList.map((acc) => acc.id));
         const normalizedOverhead = frequentPayments.value.map((fp) => ({
           ...fp,
-          accountId: "biz-bank",
+          accountId: validBizAccountIds.has(fp.accountId)
+            ? fp.accountId
+            : "biz-bank",
         }));
 
         const payload: OnboardingSetupPayload = {
@@ -430,6 +437,8 @@ export function useOnboardingSetup() {
             ? starterBusinessProducts.value
             : [],
           loadBusinessDemo: businessForm.loadBusinessDemo,
+          billingPlanId: businessForm.billingPlanId,
+          billingEmail: businessForm.billingEmail.trim() || undefined,
           ...(isDesktop
             ? {
                 ollama: {

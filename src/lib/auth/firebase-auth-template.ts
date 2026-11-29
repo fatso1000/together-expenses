@@ -3,15 +3,16 @@ import type {
   AuthUser,
   EmailPasswordCredentials,
 } from "@/lib/auth/types";
+import type { PlatformRole } from "@/lib/saas-types";
 import { createGuestUser } from "@/lib/auth/local-guest-provider";
+import { getFirebaseApp } from "@/lib/firebase-client";
 
 /**
- * Ready-to-wire Firebase Auth provider template.
+ * Production Firebase Authentication provider with free built-in email
+ * confirmation (`sendEmailVerification`), password reset, Google Sign-In,
+ * and Platform Owner custom-claim resolution (`platformOwner: true`).
  *
- * Activated automatically when `VITE_ENABLE_AUTH=true` is set in `.env.local`
- * and Email/Password + Google providers are enabled in Firebase Console.
- * Uses dynamic `import("firebase/auth")` so zero Firebase Auth bytes are bundled
- * while the app runs in zero-login local mode.
+ * Activated automatically when `VITE_ENABLE_AUTH=true`.
  */
 export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
   readonly kind = "firebase" as const;
@@ -26,24 +27,42 @@ export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
   }
 
   private async getFirebaseAuth() {
-    const [{ getApps, initializeApp }, authMod] = await Promise.all([
-      import("firebase/app"),
-      import("firebase/auth"),
-    ]);
-
-    const existing = getApps()[0];
-    const app =
-      existing ??
-      initializeApp({
-        apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? "",
-        authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? "",
-        projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID ?? "",
-        appId: import.meta.env.VITE_FIREBASE_APP_ID ?? "",
-      });
-
+    const authMod = await import("firebase/auth");
+    const app = getFirebaseApp();
     return {
       auth: authMod.getAuth(app),
       authMod,
+    };
+  }
+
+  private async mapFirebaseUser(
+    fbUser: import("firebase/auth").User | null,
+    forceRefreshToken = false,
+  ): Promise<AuthUser> {
+    if (!fbUser) {
+      return createGuestUser();
+    }
+    let platformRole: PlatformRole = "user";
+    try {
+      const tokenResult = await fbUser.getIdTokenResult(forceRefreshToken);
+      if (
+        tokenResult.claims?.platformOwner === true ||
+        tokenResult.claims?.platformRole === "platform_owner"
+      ) {
+        platformRole = "platform_owner";
+      }
+    } catch {
+      // Fallback to standard user claim if token lookup fails offline
+    }
+    return {
+      uid: fbUser.uid,
+      email: fbUser.email,
+      displayName: fbUser.displayName,
+      photoURL: fbUser.photoURL,
+      emailVerified: Boolean(fbUser.emailVerified),
+      platformRole,
+      isAnonymous: fbUser.isAnonymous,
+      provider: "firebase",
     };
   }
 
@@ -52,23 +71,14 @@ export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
     return new Promise<AuthUser>((resolve) => {
       let resolved = false;
       authMod.onAuthStateChanged(auth, (fbUser) => {
-        if (fbUser) {
-          this.currentUser = {
-            uid: fbUser.uid,
-            email: fbUser.email,
-            displayName: fbUser.displayName,
-            photoURL: fbUser.photoURL,
-            isAnonymous: fbUser.isAnonymous,
-            provider: "firebase",
-          };
-        } else {
-          this.currentUser = createGuestUser();
-        }
-        this.notify();
-        if (!resolved) {
-          resolved = true;
-          resolve(this.currentUser);
-        }
+        void (async () => {
+          this.currentUser = await this.mapFirebaseUser(fbUser);
+          this.notify();
+          if (!resolved) {
+            resolved = true;
+            resolve(this.currentUser);
+          }
+        })();
       });
     });
   }
@@ -92,14 +102,7 @@ export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
       credentials.email.trim(),
       credentials.password,
     );
-    this.currentUser = {
-      uid: result.user.uid,
-      email: result.user.email,
-      displayName: result.user.displayName,
-      photoURL: result.user.photoURL,
-      isAnonymous: false,
-      provider: "firebase",
-    };
+    this.currentUser = await this.mapFirebaseUser(result.user, true);
     this.notify();
     return this.currentUser;
   }
@@ -116,14 +119,15 @@ export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
         displayName: credentials.displayName.trim(),
       });
     }
-    this.currentUser = {
-      uid: result.user.uid,
-      email: result.user.email,
-      displayName: credentials.displayName?.trim() || result.user.displayName,
-      photoURL: result.user.photoURL,
-      isAnonymous: false,
-      provider: "firebase",
-    };
+    // Free built-in Firebase email confirmation
+    try {
+      await authMod.sendEmailVerification(result.user, {
+        url: typeof window !== "undefined" ? window.location.origin : "https://expenses-tracker-fec08.web.app",
+      });
+    } catch {
+      // User can retry sending confirmation email from the verification gate
+    }
+    this.currentUser = await this.mapFirebaseUser(result.user, true);
     this.notify();
     return this.currentUser;
   }
@@ -132,16 +136,37 @@ export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
     const { auth, authMod } = await this.getFirebaseAuth();
     const provider = new authMod.GoogleAuthProvider();
     const result = await authMod.signInWithPopup(auth, provider);
-    this.currentUser = {
-      uid: result.user.uid,
-      email: result.user.email,
-      displayName: result.user.displayName,
-      photoURL: result.user.photoURL,
-      isAnonymous: false,
-      provider: "firebase",
-    };
+    this.currentUser = await this.mapFirebaseUser(result.user, true);
     this.notify();
     return this.currentUser;
+  }
+
+  async sendEmailVerification(): Promise<void> {
+    const { auth, authMod } = await this.getFirebaseAuth();
+    if (!auth.currentUser) {
+      throw new Error("Sign in first to send a verification email.");
+    }
+    await authMod.sendEmailVerification(auth.currentUser, {
+      url: typeof window !== "undefined" ? window.location.origin : "https://expenses-tracker-fec08.web.app",
+    });
+  }
+
+  async reloadUser(): Promise<AuthUser> {
+    const { auth } = await this.getFirebaseAuth();
+    if (!auth.currentUser) {
+      this.currentUser = createGuestUser();
+      this.notify();
+      return this.currentUser;
+    }
+    await auth.currentUser.reload();
+    this.currentUser = await this.mapFirebaseUser(auth.currentUser, true);
+    this.notify();
+    return this.currentUser;
+  }
+
+  async sendPasswordReset(email: string): Promise<void> {
+    const { auth, authMod } = await this.getFirebaseAuth();
+    await authMod.sendPasswordResetEmail(auth, email.trim());
   }
 
   async signOut(): Promise<AuthUser> {

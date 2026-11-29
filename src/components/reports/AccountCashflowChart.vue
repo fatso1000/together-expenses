@@ -100,7 +100,7 @@ const props = defineProps<{
 const store = useExpenses();
 
 const activeSavingsRecords = computed(() =>
-  props.savingsRecords !== undefined ? props.savingsRecords : store.savingsRecords,
+  props.savingsRecords !== undefined ? props.savingsRecords : store.reportCredits,
 );
 
 const globalSpent = computed(() =>

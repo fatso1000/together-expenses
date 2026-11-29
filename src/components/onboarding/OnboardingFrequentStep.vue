@@ -4,11 +4,11 @@
       <div class="flex items-center gap-2.5">
         <CalendarClock :size="20" class="text-accent shrink-0" />
         <h2 class="text-xl font-bold text-text m-0">
-          {{ t("onboarding.frequentTitle") }}
+          {{ isBusiness ? t("business.overhead.title") : t("onboarding.frequentTitle") }}
         </h2>
       </div>
       <p class="text-xs sm:text-sm text-muted m-0 leading-relaxed">
-        {{ t("onboarding.frequentSubtitle") }}
+        {{ isBusiness ? t("business.overhead.subtitle") : t("onboarding.frequentSubtitle") }}
       </p>
     </div>
 
@@ -19,7 +19,7 @@
       </span>
       <Button
         v-for="tpl in quickTemplates"
-        :key="tpl.name"
+        :key="tpl.id"
         type="button"
         severity="secondary"
         variant="outlined"
@@ -27,7 +27,7 @@
         class="text-xs py-1! px-2.5!"
         @click="applyTemplate(tpl)"
       >
-        + {{ tpl.name }}
+        + {{ t(tpl.nameKey) }}
       </Button>
     </div>
 
@@ -36,15 +36,23 @@
       <template #content>
         <div class="space-y-3.5">
           <h3 class="text-sm font-bold text-text m-0">
-            {{ editingId ? t("frequent.editPayment") : t("onboarding.frequentAddTitle") }}
+            {{
+              editingId
+                ? isBusiness
+                  ? t("business.overhead.editTitle")
+                  : t("frequent.editPayment")
+                : isBusiness
+                  ? t("business.overhead.addButton")
+                  : t("onboarding.frequentAddTitle")
+            }}
           </h3>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-              <span>{{ t("frequent.nameLabel") }}</span>
+              <span>{{ isBusiness ? t("business.overhead.nameLabel") : t("frequent.nameLabel") }}</span>
               <InputText
                 v-model="form.name"
-                placeholder="e.g. Electricity, Rent, Mobile Plan"
+                :placeholder="isBusiness ? t('business.overhead.namePlaceholder') : t('frequent.namePlaceholder')"
                 fluid
               />
             </label>
@@ -83,7 +91,9 @@
               />
             </div>
             <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-              <label for="onboarding-fp-account">{{ t("frequent.accountLabel") }}</label>
+              <label for="onboarding-fp-account">
+                {{ isBusiness ? t("business.overhead.paidFromAccount") : t("frequent.accountLabel") }}
+              </label>
               <Select
                 v-model="form.accountId"
                 inputId="onboarding-fp-account"
@@ -240,7 +250,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, shallowRef } from "vue";
+import { computed, reactive, shallowRef, watch } from "vue";
 import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
@@ -257,6 +267,11 @@ import {
   parseIsoDate,
   parseMoney,
 } from "@/lib/finance";
+import {
+  BUSINESS_OVERHEAD_TEMPLATES,
+  PERSONAL_FREQUENT_TEMPLATES,
+  type FrequentTemplatePreset,
+} from "@/lib/business-presets";
 import { useI18n } from "@/lib/i18n";
 import type {
   AccountId,
@@ -273,6 +288,8 @@ const props = defineProps<{
 const store = useExpenses();
 const { t, categoryLabel } = useI18n();
 
+const isBusiness = computed(() => props.setup.selectedMode.value === "business");
+
 const editingId = shallowRef<string | null>(null);
 const formError = shallowRef("");
 
@@ -280,23 +297,22 @@ const form = reactive({
   name: "",
   amount: "",
   frequency: "monthly" as PaymentFrequency,
-  category: "Bills" as Category,
-  accountId: "global" as AccountId,
+  category: (isBusiness.value ? "Rent & Lease" : "Bills") as Category,
+  accountId: (isBusiness.value ? "biz-bank" : "global") as AccountId,
   nextDueDate: "",
   note: "",
 });
 
-const quickTemplates: Array<{
-  name: string;
-  frequency: PaymentFrequency;
-  category: Category;
-}> = [
-  { name: "Rent", frequency: "weekly", category: "Rent" },
-  { name: "Electricity", frequency: "monthly", category: "Bills" },
-  { name: "Internet", frequency: "monthly", category: "Bills" },
-  { name: "Mobile Plan", frequency: "monthly", category: "Bills" },
-  { name: "Insurance", frequency: "monthly", category: "Bills" },
-];
+watch(isBusiness, (biz) => {
+  if (!editingId.value) {
+    form.category = (biz ? "Rent & Lease" : "Bills") as Category;
+    form.accountId = (biz ? "biz-bank" : "global") as AccountId;
+  }
+});
+
+const quickTemplates = computed<readonly FrequentTemplatePreset[]>(() =>
+  isBusiness.value ? BUSINESS_OVERHEAD_TEMPLATES : PERSONAL_FREQUENT_TEMPLATES,
+);
 
 const frequencyOptions = computed(() => [
   { value: "weekly" as PaymentFrequency, label: t("frequent.frequencyWeekly") },
@@ -318,10 +334,19 @@ const categoryOptions = computed(() =>
   })),
 );
 
-const accountOptions = computed(() => [
-  { value: "global" as AccountId, label: t("accounts.globalEveryday") },
-  { value: "nz" as AccountId, label: t("accounts.nzSavings") },
-]);
+const accountOptions = computed(() => {
+  if (isBusiness.value) {
+    return [
+      { value: "biz-bank" as AccountId, label: t("business.accounts.businessBank") },
+      { value: "cash-till" as AccountId, label: t("business.accounts.cashTill") },
+      { value: "eftpos" as AccountId, label: t("business.accounts.eftposOnline") },
+    ];
+  }
+  return [
+    { value: "global" as AccountId, label: t("accounts.globalEveryday") },
+    { value: "nz" as AccountId, label: t("accounts.nzSavings") },
+  ];
+});
 
 const selectedDueDate = computed<Date | null>({
   get() {
@@ -346,13 +371,9 @@ function frequencyText(freq: PaymentFrequency): string {
   }
 }
 
-function applyTemplate(tpl: {
-  name: string;
-  frequency: PaymentFrequency;
-  category: Category;
-}) {
+function applyTemplate(tpl: FrequentTemplatePreset) {
   editingId.value = null;
-  form.name = tpl.name;
+  form.name = t(tpl.nameKey);
   form.frequency = tpl.frequency;
   form.category = tpl.category;
   formError.value = "";
@@ -375,8 +396,8 @@ function resetForm() {
   form.name = "";
   form.amount = "";
   form.frequency = "monthly";
-  form.category = "Bills";
-  form.accountId = "global";
+  form.category = (isBusiness.value ? "Rent & Lease" : "Bills") as Category;
+  form.accountId = (isBusiness.value ? "biz-bank" : "global") as AccountId;
   form.nextDueDate = "";
   form.note = "";
   formError.value = "";

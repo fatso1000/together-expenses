@@ -1,0 +1,802 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  where,
+  writeBatch,
+  type Firestore,
+} from "firebase/firestore";
+import { getFirebaseApp, getSharedFirestore } from "@/lib/firebase-client";
+import type { AppData } from "@/lib/types";
+import { emptyData, parseBackup } from "@/lib/storage";
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  type AiUsageMonth,
+  type AuditLogEntry,
+  type EmailLogEntry,
+  type ManagedAiConfig,
+  type PlatformConfig,
+  type StoreInvoice,
+  type StoreRole,
+  type SupportTicket,
+  type UserMembershipSummary,
+  type UserProfileDocument,
+  type WorkspaceBanner,
+  type WorkspaceBilling,
+  type WorkspaceDocument,
+  type WorkspaceInvite,
+  type WorkspaceLifecycleStatus,
+  type WorkspaceMember,
+  type WorkspaceNotificationPrefs,
+} from "@/lib/saas-types";
+
+const SUBCOLLECTION_KINDS = [
+  "expenses",
+  "products",
+  "shops",
+  "frequentPayments",
+  "savingsRecords",
+  "incomes",
+  "goals",
+  "sales",
+  "stockMovements",
+  "dailyCloses",
+] as const;
+
+type SubcollectionKind = (typeof SUBCOLLECTION_KINDS)[number];
+
+const BATCH_LIMIT = 350;
+
+function db(override?: Firestore): Firestore {
+  return override ?? getSharedFirestore();
+}
+
+export async function callCloudFunction<TReq, TRes>(
+  name: string,
+  payload: TReq,
+): Promise<TRes> {
+  const { getFunctions, httpsCallable } = await import("firebase/functions");
+  const region =
+    (import.meta as ImportMeta & { env?: Record<string, string> }).env
+      ?.VITE_FIREBASE_FUNCTIONS_REGION || "australia-southeast1";
+  const functions = getFunctions(getFirebaseApp(), region);
+  const fn = httpsCallable<TReq, TRes>(functions, name);
+  const result = await fn(payload);
+  return result.data;
+}
+
+export async function loadPlatformConfig(
+  database?: Firestore,
+): Promise<PlatformConfig> {
+  try {
+    const snap = await getDoc(doc(db(database), "platform", "config"));
+    if (!snap.exists()) return { ...DEFAULT_PLATFORM_CONFIG };
+    return {
+      ...DEFAULT_PLATFORM_CONFIG,
+      ...(snap.data() as Partial<PlatformConfig>),
+    };
+  } catch {
+    return { ...DEFAULT_PLATFORM_CONFIG };
+  }
+}
+
+export async function savePlatformConfig(
+  config: PlatformConfig,
+  database?: Firestore,
+): Promise<void> {
+  await setDoc(
+    doc(db(database), "platform", "config"),
+    {
+      ...config,
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
+}
+
+export async function upsertUserProfile(
+  params: {
+    uid: string;
+    email: string;
+    displayName: string;
+    emailVerified: boolean;
+    platformRole: "user" | "platform_owner";
+  },
+  database?: Firestore,
+): Promise<UserProfileDocument> {
+  const ref = doc(db(database), "users", params.uid);
+  const snap = await getDoc(ref);
+  const now = Date.now();
+  if (snap.exists()) {
+    const existing = snap.data() as UserProfileDocument;
+    const updated: UserProfileDocument = {
+      ...existing,
+      email: params.email || existing.email,
+      displayName: params.displayName || existing.displayName,
+      emailVerified: params.emailVerified,
+      platformRole:
+        params.platformRole === "platform_owner"
+          ? "platform_owner"
+          : existing.platformRole ?? "user",
+      lastLoginAt: now,
+    };
+    await setDoc(
+      ref,
+      {
+        email: updated.email,
+        displayName: updated.displayName,
+        emailVerified: updated.emailVerified,
+        lastLoginAt: now,
+      },
+      { merge: true },
+    );
+    return updated;
+  }
+
+  const created: UserProfileDocument = {
+    uid: params.uid,
+    email: params.email,
+    displayName: params.displayName || params.email.split("@")[0] || "User",
+    emailVerified: params.emailVerified,
+    platformRole: params.platformRole,
+    memberships: {},
+    createdAt: now,
+    lastLoginAt: now,
+  };
+  await setDoc(ref, created);
+  return created;
+}
+
+export async function createCloudWorkspace(
+  params: {
+    ownerUid: string;
+    ownerEmail: string;
+    ownerDisplayName: string;
+    initialData: AppData;
+    planId?: string;
+    planName?: string;
+    monthlyBaseCents?: number;
+    billingEmail?: string;
+    trialDays?: number;
+    graceDays?: number;
+  },
+  database?: Firestore,
+): Promise<WorkspaceDocument> {
+  const firestore = db(database);
+  const now = Date.now();
+  const workspaceId = crypto.randomUUID();
+  const mode = params.initialData.profile?.mode ?? "personal";
+  const trialDays = params.trialDays ?? 14;
+  const trialEndsAt = now + trialDays * 24 * 60 * 60 * 1000;
+  const nextInvoiceDate = new Date(trialEndsAt).toISOString().slice(0, 10);
+
+  const workspace: WorkspaceDocument = {
+    id: workspaceId,
+    name:
+      params.initialData.profile?.name?.trim() ||
+      (mode === "business" ? "My Business Store" : "Personal Workspace"),
+    mode,
+    regionCode: params.initialData.profile?.regionCode ?? "NZ",
+    baseCurrency: params.initialData.profile?.baseCurrency ?? "NZD",
+    ...(params.initialData.profile?.businessType
+      ? { businessType: params.initialData.profile.businessType }
+      : {}),
+    ownerUid: params.ownerUid,
+    ownerEmail: params.ownerEmail,
+    lifecycleStatus: mode === "business" ? "trial" : "active",
+    billing: {
+      planId: params.planId ?? (mode === "business" ? "small-shop" : "personal-free"),
+      planName: params.planName ?? (mode === "business" ? "Small Shop" : "Personal Free"),
+      monthlyBaseCents: params.monthlyBaseCents ?? (mode === "business" ? 2900 : 0),
+      aiAddonCents: 0,
+      currency: "NZD",
+      billingEmail: params.billingEmail?.trim() || params.ownerEmail,
+      billingCycleDay: Math.min(28, new Date(now).getDate()),
+      ...(mode === "business" ? { trialEndsAt } : {}),
+      nextInvoiceDate,
+      overdueDays: 0,
+      graceDays: params.graceDays ?? 7,
+    },
+    managedAi: {
+      enabled: false,
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      monthlyRequestLimit: 500,
+      monthlyTokenLimit: 1_000_000,
+      extraMonthlyFeeCents: 0,
+    },
+    quotas: {
+      maxUsers: params.planId === "medium-business" ? 20 : 5,
+      maxProducts: params.planId === "medium-business" ? 5000 : 500,
+      maxMonthlyAiRequests: 500,
+    },
+    stats: {
+      memberCount: 1,
+      productCount: params.initialData.products.length,
+      expenseCount: params.initialData.expenses.length,
+      saleCount: params.initialData.sales?.length ?? 0,
+      lastActivityAt: now,
+    },
+    notificationPrefs: {
+      billingEmails: true,
+      overdueAlerts: true,
+      lowStockDigest: true,
+      systemAlerts: true,
+      alertEmails: params.ownerEmail ? [params.ownerEmail] : [],
+    },
+    supportBanner: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const member: WorkspaceMember = {
+    uid: params.ownerUid,
+    email: params.ownerEmail,
+    displayName: params.ownerDisplayName || params.ownerEmail,
+    role: "store_owner",
+    status: "active",
+    joinedAt: now,
+    updatedAt: now,
+  };
+
+  const membershipSummary: UserMembershipSummary = {
+    workspaceId,
+    workspaceName: workspace.name,
+    mode: workspace.mode,
+    role: "store_owner",
+    lifecycleStatus: workspace.lifecycleStatus,
+  };
+
+  const batch = writeBatch(firestore);
+  batch.set(doc(firestore, "workspaces", workspaceId), workspace);
+  batch.set(doc(firestore, "workspaces", workspaceId, "members", params.ownerUid), member);
+  batch.set(
+    doc(firestore, "users", params.ownerUid),
+    {
+      defaultWorkspaceId: workspaceId,
+      [`memberships.${workspaceId}`]: membershipSummary,
+      lastLoginAt: now,
+    },
+    { merge: true },
+  );
+  await batch.commit();
+
+  await pushWorkspaceAppData(workspaceId, params.initialData, undefined, firestore);
+  return workspace;
+}
+
+/**
+ * Loads a cloud workspace's operational data using scalable subcollection queries.
+ * Expenses & sales are windowed around recent activity + active month so medium
+ * businesses with 20K+ historical transactions stay fast and low-read.
+ */
+export async function loadWorkspaceAppData(
+  workspaceId: string,
+  options?: {
+    monthPrefix?: string;
+    fullExport?: boolean;
+    database?: Firestore;
+  },
+): Promise<AppData> {
+  const firestore = db(options?.database);
+  const next = emptyData();
+
+  const settingsSnap = await getDoc(
+    doc(firestore, "workspaces", workspaceId, "meta", "settings"),
+  );
+  if (settingsSnap.exists()) {
+    Object.assign(next, settingsSnap.data());
+  }
+
+  const readSub = async <T>(kind: SubcollectionKind, maxDocs?: number): Promise<T[]> => {
+    const colRef = collection(firestore, "workspaces", workspaceId, kind);
+    const q = maxDocs
+      ? query(colRef, orderBy("date", "desc"), limit(maxDocs))
+      : colRef;
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as T);
+  };
+
+  const maxTransactional = options?.fullExport ? undefined : 400;
+  const [
+    products,
+    shops,
+    frequentPayments,
+    savingsRecords,
+    incomes,
+    goals,
+    expenses,
+    sales,
+    stockMovements,
+    dailyCloses,
+  ] = await Promise.all([
+    readSub("products"),
+    readSub("shops"),
+    readSub("frequentPayments"),
+    readSub("savingsRecords"),
+    readSub("incomes"),
+    readSub("goals"),
+    readSub("expenses", maxTransactional),
+    readSub("sales", maxTransactional),
+    readSub("stockMovements", maxTransactional),
+    readSub("dailyCloses", options?.fullExport ? undefined : 90),
+  ]);
+
+  next.products = products as AppData["products"];
+  next.shops = shops as AppData["shops"];
+  next.frequentPayments = frequentPayments as AppData["frequentPayments"];
+  next.savingsRecords = savingsRecords as AppData["savingsRecords"];
+  next.incomes = incomes as AppData["incomes"];
+  next.goals = goals as AppData["goals"];
+  next.expenses = expenses as AppData["expenses"];
+  next.sales = sales as AppData["sales"];
+  next.stockMovements = stockMovements as AppData["stockMovements"];
+  next.dailyCloses = dailyCloses as AppData["dailyCloses"];
+
+  return parseBackup(JSON.stringify(next));
+}
+
+/**
+ * Persists only changed subcollection documents in chunked write batches (<=350 ops)
+ * to minimize Firestore write costs and support medium-sized catalogs/restores.
+ */
+export async function pushWorkspaceAppData(
+  workspaceId: string,
+  nextData: AppData,
+  previousData?: AppData,
+  database?: Firestore,
+): Promise<void> {
+  const firestore = db(database);
+  const ops: Array<{
+    type: "set" | "delete";
+    ref: ReturnType<typeof doc>;
+    data?: Record<string, unknown>;
+  }> = [];
+
+  const settingsPayload = {
+    profile: nextData.profile ?? null,
+    accountsList: nextData.accountsList ?? [],
+    allocationPlan: nextData.allocationPlan ?? null,
+    weeklyLimit: nextData.weeklyLimit,
+    limits: nextData.limits,
+    categoryLimits: nextData.categoryLimits ?? [],
+    accounts: nextData.accounts ?? { globalInitialNZD: 0, nzInitialNZD: 0 },
+    salary: nextData.salary ?? { weeklyAverageNZD: 0, payDayOfWeek: 1 },
+    customCategories: nextData.customCategories ?? [],
+    updatedAt: Date.now(),
+  };
+
+  ops.push({
+    type: "set",
+    ref: doc(firestore, "workspaces", workspaceId, "meta", "settings"),
+    data: settingsPayload,
+  });
+
+  for (const kind of SUBCOLLECTION_KINDS) {
+    const nextList = ((nextData[kind] ?? []) as Array<{ id: string }>);
+    const prevList = ((previousData?.[kind] ?? []) as Array<{ id: string }>);
+    const prevMap = new Map(prevList.map((item) => [item.id, JSON.stringify(item)]));
+    const nextIds = new Set<string>();
+
+    for (const item of nextList) {
+      nextIds.add(item.id);
+      const serialized = JSON.stringify(item);
+      if (prevMap.get(item.id) !== serialized) {
+        ops.push({
+          type: "set",
+          ref: doc(firestore, "workspaces", workspaceId, kind, item.id),
+          data: item as unknown as Record<string, unknown>,
+        });
+      }
+    }
+
+    if (previousData) {
+      for (const prevItem of prevList) {
+        if (!nextIds.has(prevItem.id)) {
+          ops.push({
+            type: "delete",
+            ref: doc(firestore, "workspaces", workspaceId, kind, prevItem.id),
+          });
+        }
+      }
+    }
+  }
+
+  for (let offset = 0; offset < ops.length; offset += BATCH_LIMIT) {
+    const chunk = ops.slice(offset, offset + BATCH_LIMIT);
+    const batch = writeBatch(firestore);
+    for (const op of chunk) {
+      if (op.type === "set" && op.data) {
+        batch.set(op.ref, op.data);
+      } else {
+        batch.delete(op.ref);
+      }
+    }
+    await batch.commit();
+  }
+
+  await updateDoc(doc(firestore, "workspaces", workspaceId), {
+    name: nextData.profile?.name?.trim() || "Workspace",
+    "stats.productCount": nextData.products.length,
+    "stats.expenseCount": nextData.expenses.length,
+    "stats.saleCount": nextData.sales?.length ?? 0,
+    "stats.lastActivityAt": Date.now(),
+    updatedAt: Date.now(),
+  }).catch(() => {
+    // Non-fatal stats update if permissions are restricted
+  });
+}
+
+export async function fetchWorkspaceDoc(
+  workspaceId: string,
+  database?: Firestore,
+): Promise<WorkspaceDocument | null> {
+  const snap = await getDoc(doc(db(database), "workspaces", workspaceId));
+  return snap.exists() ? (snap.data() as WorkspaceDocument) : null;
+}
+
+export async function fetchWorkspaceMembers(
+  workspaceId: string,
+  database?: Firestore,
+): Promise<WorkspaceMember[]> {
+  const snap = await getDocs(
+    collection(db(database), "workspaces", workspaceId, "members"),
+  );
+  return snap.docs.map((d) => d.data() as WorkspaceMember);
+}
+
+export async function fetchWorkspaceInvites(
+  workspaceId: string,
+  database?: Firestore,
+): Promise<WorkspaceInvite[]> {
+  const snap = await getDocs(
+    query(
+      collection(db(database), "workspaces", workspaceId, "invites"),
+      orderBy("createdAt", "desc"),
+      limit(50),
+    ),
+  );
+  return snap.docs.map((d) => d.data() as WorkspaceInvite);
+}
+
+export async function createWorkspaceInvite(
+  invite: Omit<WorkspaceInvite, "id" | "status" | "createdAt" | "expiresAt">,
+  database?: Firestore,
+): Promise<WorkspaceInvite> {
+  const now = Date.now();
+  const record: WorkspaceInvite = {
+    ...invite,
+    id: crypto.randomUUID(),
+    email: invite.email.trim().toLowerCase(),
+    status: "pending",
+    createdAt: now,
+    expiresAt: now + 7 * 24 * 60 * 60 * 1000,
+  };
+  await setDoc(
+    doc(db(database), "workspaces", invite.workspaceId, "invites", record.id),
+    record,
+  );
+  return record;
+}
+
+export async function revokeWorkspaceInvite(
+  workspaceId: string,
+  inviteId: string,
+  database?: Firestore,
+): Promise<void> {
+  await updateDoc(
+    doc(db(database), "workspaces", workspaceId, "invites", inviteId),
+    { status: "revoked" },
+  );
+}
+
+export async function updateWorkspaceMemberRole(
+  workspaceId: string,
+  memberUid: string,
+  role: StoreRole,
+  database?: Firestore,
+): Promise<void> {
+  await updateDoc(
+    doc(db(database), "workspaces", workspaceId, "members", memberUid),
+    { role, updatedAt: Date.now() },
+  );
+}
+
+export async function removeWorkspaceMember(
+  workspaceId: string,
+  memberUid: string,
+  database?: Firestore,
+): Promise<void> {
+  await deleteDoc(
+    doc(db(database), "workspaces", workspaceId, "members", memberUid),
+  );
+}
+
+export async function fetchWorkspaceInvoices(
+  workspaceId: string,
+  database?: Firestore,
+): Promise<StoreInvoice[]> {
+  const snap = await getDocs(
+    query(
+      collection(db(database), "workspaces", workspaceId, "invoices"),
+      orderBy("issuedDate", "desc"),
+      limit(48),
+    ),
+  );
+  return snap.docs.map((d) => d.data() as StoreInvoice);
+}
+
+export async function fetchWorkspaceAuditLogs(
+  workspaceId: string,
+  database?: Firestore,
+): Promise<AuditLogEntry[]> {
+  const snap = await getDocs(
+    query(
+      collection(db(database), "workspaces", workspaceId, "auditLogs"),
+      orderBy("createdAt", "desc"),
+      limit(100),
+    ),
+  );
+  return snap.docs.map((d) => d.data() as AuditLogEntry);
+}
+
+export async function appendAuditLog(
+  entry: Omit<AuditLogEntry, "id" | "createdAt">,
+  database?: Firestore,
+): Promise<void> {
+  const id = crypto.randomUUID();
+  const payload: AuditLogEntry = {
+    ...entry,
+    id,
+    createdAt: Date.now(),
+  };
+  await setDoc(
+    doc(db(database), "workspaces", entry.workspaceId, "auditLogs", id),
+    payload,
+  ).catch(() => {
+    // Audit logging should never crash UI interactions
+  });
+}
+
+export async function fetchWorkspaceAiUsage(
+  workspaceId: string,
+  month: string,
+  database?: Firestore,
+): Promise<AiUsageMonth | null> {
+  const snap = await getDoc(
+    doc(db(database), "workspaces", workspaceId, "aiUsage", month),
+  );
+  return snap.exists() ? (snap.data() as AiUsageMonth) : null;
+}
+
+export async function updateWorkspaceNotificationPrefs(
+  workspaceId: string,
+  prefs: WorkspaceNotificationPrefs,
+  billingEmail?: string,
+  database?: Firestore,
+): Promise<void> {
+  await updateDoc(doc(db(database), "workspaces", workspaceId), {
+    notificationPrefs: prefs,
+    ...(billingEmail !== undefined ? { "billing.billingEmail": billingEmail.trim() } : {}),
+    updatedAt: Date.now(),
+  });
+}
+
+// =========================================================================
+// Platform Owner Backoffice Queries & Controls
+// =========================================================================
+
+export async function fetchAllWorkspaces(
+  database?: Firestore,
+): Promise<WorkspaceDocument[]> {
+  const snap = await getDocs(
+    query(collection(db(database), "workspaces"), orderBy("updatedAt", "desc"), limit(200)),
+  );
+  return snap.docs.map((d) => d.data() as WorkspaceDocument);
+}
+
+export async function updateWorkspaceAdminControl(
+  workspaceId: string,
+  patch: {
+    lifecycleStatus?: WorkspaceLifecycleStatus;
+    billing?: Partial<WorkspaceBilling>;
+    managedAi?: Partial<ManagedAiConfig>;
+    supportBanner?: WorkspaceBanner | null;
+  },
+  database?: Firestore,
+): Promise<void> {
+  const updates: Record<string, unknown> = { updatedAt: Date.now() };
+  if (patch.lifecycleStatus !== undefined) {
+    updates.lifecycleStatus = patch.lifecycleStatus;
+  }
+  if (patch.supportBanner !== undefined) {
+    updates.supportBanner = patch.supportBanner;
+  }
+  if (patch.billing) {
+    for (const [key, value] of Object.entries(patch.billing)) {
+      if (value !== undefined) {
+        updates[`billing.${key}`] = value;
+      }
+    }
+  }
+  if (patch.managedAi) {
+    for (const [key, value] of Object.entries(patch.managedAi)) {
+      if (value !== undefined) {
+        updates[`managedAi.${key}`] = value;
+      }
+    }
+  }
+  await updateDoc(doc(db(database), "workspaces", workspaceId), updates);
+}
+
+export async function fetchPlatformEmailLogs(
+  database?: Firestore,
+): Promise<EmailLogEntry[]> {
+  const snap = await getDocs(
+    query(
+      collection(db(database), "platform", "emailLogs", "entries"),
+      orderBy("createdAt", "desc"),
+      limit(100),
+    ),
+  );
+  return snap.docs.map((d) => d.data() as EmailLogEntry);
+}
+
+export async function fetchPlatformSupportTickets(
+  database?: Firestore,
+): Promise<SupportTicket[]> {
+  const snap = await getDocs(
+    query(
+      collection(db(database), "platform", "supportTickets", "entries"),
+      orderBy("createdAt", "desc"),
+      limit(100),
+    ),
+  );
+  return snap.docs.map((d) => d.data() as SupportTicket);
+}
+
+export async function updateSupportTicketStatus(
+  ticketId: string,
+  status: SupportTicket["status"],
+  database?: Firestore,
+): Promise<void> {
+  await updateDoc(
+    doc(db(database), "platform", "supportTickets", "entries", ticketId),
+    { status, updatedAt: Date.now() },
+  );
+}
+
+export async function createInvoiceDocument(
+  invoice: StoreInvoice,
+  database?: Firestore,
+): Promise<void> {
+  await setDoc(
+    doc(db(database), "workspaces", invoice.workspaceId, "invoices", invoice.id),
+    invoice,
+  );
+}
+
+export async function markInvoicePaidLocally(
+  params: {
+    workspaceId: string;
+    invoiceId: string;
+    paymentMethod: NonNullable<StoreInvoice["paymentMethod"]>;
+    paymentReference?: string;
+    notes?: string;
+  },
+  database?: Firestore,
+): Promise<void> {
+  const firestore = db(database);
+  const now = Date.now();
+  const batch = writeBatch(firestore);
+  batch.update(
+    doc(firestore, "workspaces", params.workspaceId, "invoices", params.invoiceId),
+    {
+      status: "paid",
+      paidAt: now,
+      paymentMethod: params.paymentMethod,
+      ...(params.paymentReference ? { paymentReference: params.paymentReference } : {}),
+      ...(params.notes ? { notes: params.notes } : {}),
+      updatedAt: now,
+    },
+  );
+  batch.update(doc(firestore, "workspaces", params.workspaceId), {
+    lifecycleStatus: "active",
+    "billing.overdueDays": 0,
+    "billing.lastPaidAt": now,
+    updatedAt: now,
+  });
+  await batch.commit();
+}
+
+export async function createSupportTicketDirect(
+  ticket: Omit<SupportTicket, "id" | "status" | "createdAt" | "updatedAt">,
+  database?: Firestore,
+): Promise<SupportTicket> {
+  const now = Date.now();
+  const record: SupportTicket = {
+    ...ticket,
+    id: crypto.randomUUID(),
+    status: "open",
+    createdAt: now,
+    updatedAt: now,
+  };
+  await setDoc(
+    doc(db(database), "platform", "supportTickets", "entries", record.id),
+    record,
+  );
+  return record;
+}
+
+export async function findPendingInvitesForEmail(
+  email: string,
+  database?: Firestore,
+): Promise<WorkspaceInvite[]> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return [];
+  const { collectionGroup } = await import("firebase/firestore");
+  const snap = await getDocs(
+    query(
+      collectionGroup(db(database), "invites"),
+      where("email", "==", normalized),
+      where("status", "==", "pending"),
+      limit(20),
+    ),
+  );
+  return snap.docs.map((d) => d.data() as WorkspaceInvite);
+}
+
+export async function acceptWorkspaceInvite(
+  params: {
+    invite: WorkspaceInvite;
+    uid: string;
+    email: string;
+    displayName: string;
+  },
+  database?: Firestore,
+): Promise<void> {
+  const firestore = db(database);
+  const now = Date.now();
+  const batch = writeBatch(firestore);
+
+  batch.set(
+    doc(firestore, "workspaces", params.invite.workspaceId, "members", params.uid),
+    {
+      uid: params.uid,
+      email: params.email.trim().toLowerCase(),
+      displayName: params.displayName || params.email.split("@")[0],
+      role: params.invite.role,
+      status: "active",
+      inviteId: params.invite.id,
+      invitedBy: params.invite.invitedByUid,
+      joinedAt: now,
+      updatedAt: now,
+    },
+  );
+  batch.update(
+    doc(firestore, "workspaces", params.invite.workspaceId, "invites", params.invite.id),
+    { status: "accepted" },
+  );
+  batch.set(
+    doc(firestore, "users", params.uid),
+    {
+      [`memberships.${params.invite.workspaceId}`]: {
+        workspaceId: params.invite.workspaceId,
+        workspaceName: params.invite.workspaceName,
+        mode: "business",
+        role: params.invite.role,
+        lifecycleStatus: "active",
+      },
+      lastLoginAt: now,
+    },
+    { merge: true },
+  );
+  await batch.commit();
+}

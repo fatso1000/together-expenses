@@ -42,6 +42,8 @@ export interface OnboardingSetupPayload {
     host: string;
     model: string;
   };
+  billingPlanId?: string;
+  billingEmail?: string;
   enableCloudSync: boolean;
 }
 

@@ -30,7 +30,11 @@ export interface ModeNavItem {
     | "Bot"
     | "Database"
     | "Settings"
-    | "Building2";
+    | "Building2"
+    | "CreditCard"
+    | "Users"
+    | "BookOpen"
+    | "Shield";
 }
 
 export interface BusinessTypePreset {
@@ -248,6 +252,7 @@ export const MODE_CONFIG: Record<AppMode, ModeConfig> = {
       "/chat",
       "/products",
       "/shops",
+      "/docs",
       "/settings",
       "/settings/accounts",
       "/settings/categories",
@@ -294,6 +299,8 @@ export const MODE_CONFIG: Record<AppMode, ModeConfig> = {
       { path: "/settings/accounts", labelKey: "business.nav.businessSetup", iconName: "Building2" },
       { path: "/settings/categories", labelKey: "nav.settingsCategories", iconName: "Tags" },
       { path: "/settings/frequent", labelKey: "business.nav.fixedOverhead", iconName: "CalendarClock" },
+      { path: "/settings/team", labelKey: "nav.settingsTeam", iconName: "Users" },
+      { path: "/settings/billing", labelKey: "nav.settingsBilling", iconName: "CreditCard" },
       { path: "/settings/ai", labelKey: "nav.settingsAi", iconName: "Bot" },
       { path: "/settings/data", labelKey: "nav.settingsData", iconName: "Database" },
     ],
@@ -305,10 +312,13 @@ export const MODE_CONFIG: Record<AppMode, ModeConfig> = {
       "/shops",
       "/reports",
       "/chat",
+      "/docs",
       "/settings",
       "/settings/accounts",
       "/settings/categories",
       "/settings/frequent",
+      "/settings/team",
+      "/settings/billing",
       "/settings/ai",
       "/settings/data",
     ],

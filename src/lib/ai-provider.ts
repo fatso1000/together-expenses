@@ -278,7 +278,27 @@ export function isProviderReady(
   return Boolean(config[provider].apiKey.trim());
 }
 
+export interface ManagedAiRuntimeContext {
+  enabled: boolean;
+  workspaceId: string;
+  provider: string;
+  model: string;
+}
+
+let managedAiRuntime: ManagedAiRuntimeContext | null = null;
+
+export function setManagedAiRuntimeContext(
+  ctx: ManagedAiRuntimeContext | null,
+): void {
+  managedAiRuntime = ctx && ctx.enabled && ctx.workspaceId ? { ...ctx } : null;
+}
+
+export function getManagedAiRuntimeContext(): ManagedAiRuntimeContext | null {
+  return managedAiRuntime;
+}
+
 export function isAiConfigured(config: AiProviderSettings = getAiConfig()): boolean {
+  if (managedAiRuntime?.enabled) return true;
   return isProviderReady(config.activeProvider, config);
 }
 
@@ -289,7 +309,21 @@ export function getActiveProviderDisplay(config: AiProviderSettings = getAiConfi
   model: string;
   isLocal: boolean;
   ready: boolean;
+  isManaged: boolean;
 } {
+  if (managedAiRuntime?.enabled) {
+    return {
+      provider: (validProviderId(managedAiRuntime.provider)
+        ? managedAiRuntime.provider
+        : "gemini") as AiProviderId,
+      providerName: "Included AI Advisor",
+      shortName: "Included AI",
+      model: managedAiRuntime.model,
+      isLocal: false,
+      ready: true,
+      isManaged: true,
+    };
+  }
   const meta = getProviderMeta(config.activeProvider);
   return {
     provider: config.activeProvider,
@@ -298,6 +332,7 @@ export function getActiveProviderDisplay(config: AiProviderSettings = getAiConfi
     model: config[config.activeProvider].model,
     isLocal: meta.localOnly,
     ready: isProviderReady(config.activeProvider, config),
+    isManaged: false,
   };
 }
 
@@ -555,6 +590,31 @@ export interface GenerateAiTextParams {
 }
 
 export async function generateAiText(params: GenerateAiTextParams): Promise<string> {
+  // Route through the server-side Platform-Owner Managed AI proxy when enabled
+  // for this store, keeping master API keys strictly server-side.
+  if (managedAiRuntime?.enabled && !params.configOverride) {
+    const { callCloudFunction } = await import("@/lib/workspace-cloud");
+    const response = await callCloudFunction<
+      {
+        workspaceId: string;
+        systemPrompt: string;
+        userPrompt: string;
+        temperature: number;
+        maxTokens?: number;
+        jsonMode: boolean;
+      },
+      { text: string }
+    >("managedAiGenerate", {
+      workspaceId: managedAiRuntime.workspaceId,
+      systemPrompt: params.systemPrompt,
+      userPrompt: params.userPrompt,
+      temperature: params.temperature ?? 0.2,
+      ...(params.maxTokens ? { maxTokens: params.maxTokens } : {}),
+      jsonMode: params.jsonMode ?? true,
+    });
+    return (response.text || "").trim();
+  }
+
   const config = params.configOverride ?? getAiConfig();
   const provider = config.activeProvider;
   const temperature = params.temperature ?? 0.2;

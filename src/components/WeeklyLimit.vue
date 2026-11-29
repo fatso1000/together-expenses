@@ -36,7 +36,7 @@
         </div>
 
         <!-- Week Stepper Pill Bar -->
-        <div class="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xl bg-black/25 border border-[var(--border)]">
+        <!-- <div class="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xl bg-black/25 border border-[var(--border)]">
           <Button
             type="button"
             variant="text"
@@ -78,7 +78,7 @@
           >
             <ChevronRight :size="16" />
           </Button>
-        </div>
+        </div> -->
       </div>
     </template>
 
@@ -86,81 +86,6 @@
       <div class="flex flex-col gap-4">
         <!-- Active Limit State -->
         <template v-if="store.weeklyLimit">
-          <!-- High-Impact Status Alert Banner -->
-          <Message
-            :severity="
-              status === 'over'
-                ? 'error'
-                : status === 'near'
-                  ? 'warn'
-                  : 'success'
-            "
-            :closable="false"
-          >
-            <div class="flex items-center gap-3 text-xs">
-              <AlertCircle v-if="status === 'over'" :size="18" class="shrink-0" />
-              <AlertTriangle
-                v-else-if="status === 'near'"
-                :size="18"
-                class="shrink-0"
-              />
-              <CheckCircle2 v-else :size="18" class="shrink-0" />
-
-              <div class="flex flex-col gap-0.5">
-                <template v-if="status === 'over'">
-                  <strong class="text-sm font-bold">
-                    {{
-                      t("weeklyLimit.exceededBy", {
-                        amount: store.displayMoney(diff),
-                      })
-                    }}
-                  </strong>
-                  <span>
-                    {{ t("weeklyLimit.spentOfLimit", { percent: progress }) }}
-                  </span>
-                </template>
-                <template v-else-if="status === 'near'">
-                  <strong class="text-sm font-bold">
-                    {{
-                      t("weeklyLimit.approaching", {
-                        amount: store.displayMoney(diff),
-                      })
-                    }}
-                  </strong>
-                  <span>
-                    {{ progress }}% used ·
-                    {{
-                      t("weeklyLimit.daysRemaining", {
-                        count: daysRemaining,
-                        unit:
-                          daysRemaining === 1
-                            ? t("weeklyLimit.daysRemainingSingle")
-                            : t("weeklyLimit.daysRemainingPlural"),
-                      })
-                    }}
-                  </span>
-                </template>
-                <template v-else>
-                  <strong class="text-sm font-bold">
-                    {{
-                      t("weeklyLimit.onTrack", {
-                        amount: store.displayMoney(diff),
-                      })
-                    }}
-                  </strong>
-                  <span>
-                    {{
-                      t("weeklyLimit.onTrackDays", {
-                        percent: progress,
-                        days: `${daysRemaining} ${daysRemaining === 1 ? t("weeklyLimit.daysRemainingSingle") : t("weeklyLimit.daysRemainingPlural")}`,
-                      })
-                    }}
-                  </span>
-                </template>
-              </div>
-            </div>
-          </Message>
-
           <!-- Weekly Salary vs Budget vs Spend Stats -->
           <div
             v-if="weeklySalary > 0"
@@ -270,13 +195,13 @@
             class="grid gap-2.5 pt-1"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span
+              <!-- <span
                 class="inline-flex items-center gap-1.5 text-xs font-bold text-text"
               >
                 <Layers :size="15" />
                 <span>{{ t("weeklyLimit.structuredTitle") }}</span>
-              </span>
-              <Tag
+              </span> -->
+              <!-- <Tag
                 v-if="store.frequentWeeklyCommitment > 0"
                 severity="secondary"
                 class="text-[11px]!"
@@ -293,7 +218,7 @@
                     }}
                   </span>
                 </span>
-              </Tag>
+              </Tag> -->
             </div>
 
             <div class="grid grid-cols-2 lg:grid-cols-3 gap-2">
@@ -403,7 +328,7 @@
           </div>
 
           <!-- Daily Pacing Advice -->
-          <div
+          <!-- <div
             class="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-muted"
           >
             <div class="flex items-center gap-1.5">
@@ -424,7 +349,7 @@
                 </span>
               </template>
             </div>
-          </div>
+          </div> -->
         </template>
 
         <!-- Empty State: No Limit Set -->

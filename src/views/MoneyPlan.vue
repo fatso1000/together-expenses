@@ -338,47 +338,7 @@
         </div>
       </div>
 
-      <div
-        v-if="!store.incomes.length"
-        class="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)]/50 p-6 text-center flex flex-col items-center gap-2"
-      >
-        <TrendingUp :size="24" class="text-muted" />
-        <p class="text-xs text-muted m-0">{{ t("plan.noIncomeYet") }}</p>
-      </div>
-
-      <div v-else class="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface-card)] overflow-hidden">
-        <div
-          v-for="inc in store.incomes.slice(0, 10)"
-          :key="inc.id"
-          class="flex items-center justify-between gap-3 px-3.5 py-3"
-        >
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <strong class="text-sm text-text">{{ t(`plan.sources.${inc.source}`) }}</strong>
-              <span class="text-xs text-muted tabular-nums">{{ inc.date }}</span>
-            </div>
-            <p v-if="inc.note" class="text-xs text-muted m-0 truncate">{{ inc.note }}</p>
-          </div>
-
-          <div class="flex items-center gap-2 shrink-0">
-            <strong class="text-sm sm:text-base font-bold font-heading tabular-nums text-accent">
-              +{{ store.displayMoney(inc.amount) }}
-            </strong>
-            <Button
-              type="button"
-              variant="text"
-              severity="danger"
-              size="small"
-              rounded
-              :aria-label="t('common.delete')"
-              :title="t('common.delete')"
-              @click="store.removeIncome(inc.id)"
-            >
-              <Trash2 :size="15" />
-            </Button>
-          </div>
-        </div>
-      </div>
+      <IncomeLogList :items="store.incomeLog.slice(0, 10)" />
     </section>
 
     <!-- Add / Edit Goal Drawer -->
@@ -489,6 +449,7 @@ import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import ProgressBar from "primevue/progressbar";
 import Tag from "primevue/tag";
+import IncomeLogList from "@/components/IncomeLogList.vue";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import {
   ALLOCATION_PRESETS,
