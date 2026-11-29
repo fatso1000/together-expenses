@@ -8,8 +8,13 @@
     <img src="/icon.svg" class="h-14 w-14 animate-pulse" alt="App Icon" />
   </div>
   <template v-else>
-    <OnboardingFlow
-      v-if="store.showOnboarding"
+    <RouterView v-if="route.path === '/onboarding'" />
+    <ProductIntroLanding
+      v-else-if="store.showOnboarding"
+      :background-style="appBackgroundStyle"
+    />
+    <WorkspaceBlockedGate
+      v-else-if="workspace.isHardBlocked"
       :background-style="appBackgroundStyle"
     />
     <SidebarLayout v-else class="max-h-svh relative!" :style="appBackgroundStyle">
@@ -486,7 +491,7 @@
 </template>
 
 <script setup lang="ts">
-import { watch, watchEffect, computed, shallowRef, onMounted, onBeforeUnmount, type Component } from "vue";
+import { provide, watch, watchEffect, computed, shallowRef, onMounted, onBeforeUnmount, type Component } from "vue";
 import { useRoute, useRouter, RouterLink } from "vue-router";
 import { useRegisterSW } from "virtual:pwa-register/vue";
 import {
@@ -530,7 +535,8 @@ import EmailVerificationGate from "@/components/auth/EmailVerificationGate.vue";
 import SidebarAccountMenu from "@/components/SidebarAccountMenu.vue";
 import DashboardCustomizer from "@/components/DashboardCustomizer.vue";
 import MobileDockBar from "@/components/MobileDockBar.vue";
-import OnboardingFlow from "@/components/onboarding/OnboardingFlow.vue";
+import ProductIntroLanding from "@/components/onboarding/ProductIntroLanding.vue";
+import WorkspaceBlockedGate from "@/components/billing/WorkspaceBlockedGate.vue";
 import { useSidebarSwipe } from "@/composables/useSidebarSwipe";
 import { useExpenses } from "@/stores/expenses";
 import { useAuth } from "@/stores/auth";
@@ -588,7 +594,11 @@ const MOBILE_DOCK_TOAST_OFFSET = "bottom-[calc(env(safe-area-inset-bottom,0px)+5
 const isMobile = shallowRef(false);
 const open = shallowRef(true);
 const isSwipeDisabled = computed(
-  () => store.showOnboarding || Boolean(store.editor),
+  () =>
+    route.path === "/onboarding" ||
+    store.showOnboarding ||
+    workspace.isHardBlocked ||
+    Boolean(store.editor),
 );
 
 useSidebarSwipe({
@@ -644,6 +654,8 @@ const appBackgroundStyle = computed<Record<string, string>>(() => {
   );
 });
 
+provide("appBackgroundStyle", appBackgroundStyle);
+
 // Sync adaptive surface CSS custom properties onto :root so teleported
 // PrimeVue overlays (Drawer, Dialog, Select, DatePicker, Toast) match the background.
 watchEffect(() => {
@@ -663,12 +675,12 @@ let mql: MediaQueryList | null = null;
 let onMqlChange: ((event: MediaQueryListEvent) => void) | null = null;
 
 onMounted(() => {
-  if (
-    store.pendingConnection &&
-    !store.showOnboarding &&
-    route.path !== "/settings/data"
-  ) {
-    void router.replace("/settings/data");
+  if (store.pendingConnection) {
+    if (store.showOnboarding && route.path !== "/onboarding") {
+      void router.replace({ path: "/onboarding", query: { view: "connect" } });
+    } else if (!store.showOnboarding && route.path !== "/settings/data") {
+      void router.replace("/settings/data");
+    }
   }
   if (typeof window === "undefined" || !window.matchMedia) return;
   mql = window.matchMedia("(max-width: 1023px)");

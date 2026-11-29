@@ -42,7 +42,7 @@ service cloud.firestore {
       return isVerified()
         && isActiveMember(workspaceId)
         && memberRole(workspaceId) in ['store_owner', 'store_admin', 'manager', 'staff']
-        && !(get(workspacePath(workspaceId)).data.lifecycleStatus in ['read_only', 'suspended', 'archived']);
+        && !(get(workspacePath(workspaceId)).data.lifecycleStatus in ['pending_payment', 'read_only', 'suspended', 'archived']);
     }
 
     // =========================================================================
@@ -70,18 +70,21 @@ service cloud.firestore {
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.managedAi.enabled == false);
       // Store owners/admins may update operational settings & notification prefs,
-      // but ONLY Platform Owner (or Admin SDK Functions) can modify lifecycleStatus,
-      // managedAi, quotas, supportBanner, or base billing fees.
+      // but ONLY Platform Owner (or Admin SDK Functions) can modify mode, lifecycleStatus,
+      // managedAi, quotas, supportBanner, ownerUid, or base billing plan/fees.
       allow update: if isPlatformOwner()
         || (isVerified()
           && isStoreAdminOrOwner(workspaceId)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'mode',
             'lifecycleStatus',
             'managedAi',
             'quotas',
             'supportBanner',
             'ownerUid'
-          ]));
+          ])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['billing'])
+            || request.resource.data.billing.diff(resource.data.billing).affectedKeys().hasOnly(['billingEmail'])));
       allow delete: if isPlatformOwner();
 
       match /members/{memberUid} {

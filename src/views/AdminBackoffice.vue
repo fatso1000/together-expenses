@@ -207,6 +207,28 @@
                     </Button>
                     <Button
                       type="button"
+                      :severity="isHardBlockedStatus(data.lifecycleStatus) ? 'success' : 'warn'"
+                      variant="text"
+                      size="small"
+                      rounded
+                      :aria-label="
+                        isHardBlockedStatus(data.lifecycleStatus)
+                          ? t('admin.quickActivate')
+                          : t('admin.quickBlockUnpaid')
+                      "
+                      :title="
+                        isHardBlockedStatus(data.lifecycleStatus)
+                          ? t('admin.quickActivate')
+                          : t('admin.quickBlockUnpaid')
+                      "
+                      :disabled="togglingWorkspaceId === data.id"
+                      @click="toggleWorkspacePaymentLock(data)"
+                    >
+                      <Unlock v-if="isHardBlockedStatus(data.lifecycleStatus)" :size="15" />
+                      <Lock v-else :size="15" />
+                    </Button>
+                    <Button
+                      type="button"
                       severity="success"
                       variant="text"
                       size="small"
@@ -300,8 +322,127 @@
       <!-- TAB 4: Global Platform Config -->
       <Card v-else>
         <template #content>
-          <form class="space-y-4" @submit.prevent="saveGlobalConfig">
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <form class="space-y-6" @submit.prevent="saveGlobalConfig">
+            <!-- Business Access & Payment Gate Policy -->
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-4 space-y-4">
+              <div class="space-y-0.5">
+                <h3 class="text-sm sm:text-base font-bold text-text m-0">
+                  {{ t("admin.businessAccessTitle") }}
+                </h3>
+                <p class="text-xs text-muted m-0">
+                  {{ t("admin.businessAccessSubtitle") }}
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div class="flex flex-col gap-1.5">
+                  <label for="cfg-biz-policy" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    {{ t("admin.businessPolicyLabel") }}
+                  </label>
+                  <Select
+                    v-model="configDraft.businessModePolicy"
+                    inputId="cfg-biz-policy"
+                    :options="businessPolicyOptions"
+                    optionLabel="label"
+                    optionValue="value"
+                    fluid
+                  />
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <label for="cfg-trial-days" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    {{ t("admin.defaultTrialDaysLabel") }}
+                  </label>
+                  <InputText
+                    id="cfg-trial-days"
+                    v-model="configDraft.defaultTrialDaysText"
+                    inputmode="numeric"
+                    fluid
+                  />
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <label for="cfg-grace-days" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    {{ t("admin.graceDays") }}
+                  </label>
+                  <InputText
+                    id="cfg-grace-days"
+                    v-model="configDraft.defaultGraceDaysText"
+                    inputmode="numeric"
+                    fluid
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Business Plans Pricing & Limits -->
+            <div class="space-y-3">
+              <div class="space-y-0.5">
+                <h3 class="text-sm sm:text-base font-bold text-text m-0">
+                  {{ t("admin.plansEditorTitle") }}
+                </h3>
+                <p class="text-xs text-muted m-0">
+                  {{ t("admin.plansEditorSubtitle") }}
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <div
+                  v-for="plan in planDrafts"
+                  :key="plan.id"
+                  class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-4 space-y-3"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <strong class="text-sm font-bold text-text">{{ plan.id }}</strong>
+                    <div class="flex items-center gap-2">
+                      <span class="text-xs text-muted">
+                        {{ plan.enabled ? t("admin.planEnabled") : t("admin.planDisabled") }}
+                      </span>
+                      <ToggleSwitch v-model="plan.enabled" />
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        {{ t("admin.planNameLabel") }}
+                      </label>
+                      <InputText v-model="plan.name" fluid />
+                    </div>
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        {{ t("admin.monthlyBaseFee") }} (NZD)
+                      </label>
+                      <InputText v-model="plan.monthlyPriceText" inputmode="decimal" fluid />
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-2.5">
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        {{ t("admin.planTrialDays") }}
+                      </label>
+                      <InputText v-model="plan.trialDaysText" inputmode="numeric" fluid />
+                    </div>
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        {{ t("admin.planMaxUsers") }}
+                      </label>
+                      <InputText v-model="plan.maxUsersText" inputmode="numeric" fluid />
+                    </div>
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        {{ t("admin.planMaxProducts") }}
+                      </label>
+                      <InputText v-model="plan.maxProductsText" inputmode="numeric" fluid />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Support & Bank Details -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-white/8">
               <div class="flex flex-col gap-1.5">
                 <label for="cfg-whatsapp" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
                   {{ t("admin.whatsappNumberLabel") }}
@@ -369,7 +510,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, shallowRef } from "vue";
 import { useRouter } from "vue-router";
-import { BadgeDollarSign, Eye, RefreshCw, SlidersHorizontal } from "lucide-vue-next";
+import { BadgeDollarSign, Eye, Lock, RefreshCw, SlidersHorizontal, Unlock } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import Column from "primevue/column";
@@ -379,14 +520,19 @@ import Message from "primevue/message";
 import Select from "primevue/select";
 import SelectButton from "primevue/selectbutton";
 import Tag from "primevue/tag";
+import ToggleSwitch from "primevue/toggleswitch";
 import StoreControlDrawer from "@/components/admin/StoreControlDrawer.vue";
 import QuickClientPaymentDrawer from "@/components/admin/QuickClientPaymentDrawer.vue";
 import { useWorkspace } from "@/stores/workspace";
 import { useExpenses, friendlyError } from "@/stores/expenses";
-import { money } from "@/lib/finance";
-import type {
-  WorkspaceDocument,
-  WorkspaceLifecycleStatus,
+import { money, parseOptionalMoney } from "@/lib/finance";
+import {
+  DEFAULT_PRICING_PLANS,
+  isWorkspaceHardBlocked,
+  type BillingPlan,
+  type BusinessModePolicy,
+  type WorkspaceDocument,
+  type WorkspaceLifecycleStatus,
 } from "@/lib/saas-types";
 import { useI18n } from "@/lib/i18n";
 
@@ -404,16 +550,58 @@ const controllingWorkspace = ref<WorkspaceDocument | null>(null);
 const quickPayOpen = shallowRef(false);
 const quickPayWorkspace = ref<WorkspaceDocument | null>(null);
 const savingConfig = shallowRef(false);
+const togglingWorkspaceId = shallowRef<string | null>(null);
+
+interface PlanDraft {
+  id: string;
+  name: string;
+  tagline: string;
+  monthlyPriceText: string;
+  trialDaysText: string;
+  maxUsersText: string;
+  maxProductsText: string;
+  enabled: boolean;
+  gstIncluded: boolean;
+  recommended?: boolean;
+  features: string[];
+}
+
+function toPlanDrafts(plans: readonly BillingPlan[]): PlanDraft[] {
+  const source = plans.length ? plans : DEFAULT_PRICING_PLANS;
+  return source.map((plan) => ({
+    id: plan.id,
+    name: plan.name,
+    tagline: plan.tagline,
+    monthlyPriceText: (plan.monthlyPriceCents / 100).toFixed(2),
+    trialDaysText: String(plan.trialDays),
+    maxUsersText: String(plan.maxUsers),
+    maxProductsText: String(plan.maxProducts),
+    enabled: plan.enabled !== false,
+    gstIncluded: plan.gstIncluded,
+    recommended: plan.recommended,
+    features: [...plan.features],
+  }));
+}
 
 const configDraft = reactive({
+  businessModePolicy: (workspace.platformConfig.businessModePolicy ?? "open") as BusinessModePolicy,
+  defaultTrialDaysText: String(workspace.platformConfig.defaultTrialDays ?? 14),
+  defaultGraceDaysText: String(workspace.platformConfig.defaultGraceDays ?? 7),
   supportWhatsappNumber: workspace.platformConfig.supportWhatsappNumber,
   supportEmail: workspace.platformConfig.supportEmail,
   bankAccountName: workspace.platformConfig.bankAccountName,
   bankAccountNumber: workspace.platformConfig.bankAccountNumber,
 });
+const planDrafts = ref<PlanDraft[]>(toPlanDrafts(workspace.platformConfig.pricingPlans));
 const announcementText = shallowRef(
   workspace.platformConfig.globalAnnouncement?.message ?? "",
 );
+
+const businessPolicyOptions = computed(() => [
+  { value: "open" as const, label: t("admin.policyOpen") },
+  { value: "require_payment" as const, label: t("admin.policyRequirePayment") },
+  { value: "disabled" as const, label: t("admin.policyDisabled") },
+]);
 
 const tabOptions = computed(() => [
   { value: "projects" as const, label: t("admin.tabs.projects") },
@@ -430,6 +618,7 @@ const modeFilterOptions = computed(() => [
 
 const statusFilterOptions = computed(() => [
   { value: "all" as const, label: t("admin.filterAllStatuses") },
+  { value: "pending_payment" as const, label: t("billing.status.pending_payment") },
   { value: "trial" as const, label: t("billing.status.trial") },
   { value: "active" as const, label: t("billing.status.active") },
   { value: "past_due" as const, label: t("billing.status.past_due") },
@@ -451,6 +640,7 @@ const overdueCount = computed(
   () =>
     workspace.allWorkspaces.filter(
       (w) =>
+        w.lifecycleStatus === "pending_payment" ||
         w.lifecycleStatus === "past_due" ||
         w.lifecycleStatus === "read_only" ||
         w.lifecycleStatus === "suspended",
@@ -489,14 +679,37 @@ const filteredWorkspaces = computed(() => {
   });
 });
 
+function isHardBlockedStatus(status: WorkspaceLifecycleStatus): boolean {
+  return isWorkspaceHardBlocked(status);
+}
+
 function statusSeverity(
   status: WorkspaceLifecycleStatus,
 ): "success" | "info" | "warn" | "danger" | "secondary" {
   if (status === "active") return "success";
   if (status === "trial") return "info";
-  if (status === "past_due") return "warn";
+  if (status === "past_due" || status === "pending_payment") return "warn";
   if (status === "read_only" || status === "suspended") return "danger";
   return "secondary";
+}
+
+async function toggleWorkspacePaymentLock(ws: WorkspaceDocument) {
+  togglingWorkspaceId.value = ws.id;
+  try {
+    const nextStatus: WorkspaceLifecycleStatus = isWorkspaceHardBlocked(ws.lifecycleStatus)
+      ? "active"
+      : "pending_payment";
+    await workspace.adminUpdateWorkspace(ws.id, {
+      ownerUid: ws.ownerUid,
+      lifecycleStatus: nextStatus,
+      ...(nextStatus === "active" ? { billing: { overdueDays: 0 } } : {}),
+    });
+    store.message = t("admin.storeUpdatedToast");
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  } finally {
+    togglingWorkspaceId.value = null;
+  }
 }
 
 function openQuickPayment(ws: WorkspaceDocument | null) {
@@ -519,8 +732,26 @@ async function openStoreAsUser(ws: WorkspaceDocument) {
 async function saveGlobalConfig() {
   savingConfig.value = true;
   try {
+    const nextPlans: BillingPlan[] = planDrafts.value.map((draft) => ({
+      id: draft.id,
+      name: draft.name.trim() || draft.id,
+      tagline: draft.tagline,
+      monthlyPriceCents: parseOptionalMoney(draft.monthlyPriceText),
+      gstIncluded: draft.gstIncluded,
+      maxUsers: Math.max(1, Number.parseInt(draft.maxUsersText, 10) || 5),
+      maxProducts: Math.max(10, Number.parseInt(draft.maxProductsText, 10) || 500),
+      trialDays: Math.max(0, Number.parseInt(draft.trialDaysText, 10) || 0),
+      enabled: draft.enabled,
+      recommended: draft.recommended,
+      features: draft.features,
+    }));
+
     await workspace.updateGlobalPlatformConfig({
       ...workspace.platformConfig,
+      businessModePolicy: configDraft.businessModePolicy,
+      defaultTrialDays: Math.max(0, Number.parseInt(configDraft.defaultTrialDaysText, 10) || 0),
+      defaultGraceDays: Math.max(0, Number.parseInt(configDraft.defaultGraceDaysText, 10) || 0),
+      pricingPlans: nextPlans,
       supportWhatsappNumber: configDraft.supportWhatsappNumber.replace(/[^\d]/g, ""),
       supportEmail: configDraft.supportEmail.trim(),
       bankAccountName: configDraft.bankAccountName.trim(),
@@ -540,10 +771,14 @@ async function saveGlobalConfig() {
 onMounted(async () => {
   if (workspace.isPlatformOwner) {
     await workspace.loadBackofficeData();
+    configDraft.businessModePolicy = workspace.platformConfig.businessModePolicy ?? "open";
+    configDraft.defaultTrialDaysText = String(workspace.platformConfig.defaultTrialDays ?? 14);
+    configDraft.defaultGraceDaysText = String(workspace.platformConfig.defaultGraceDays ?? 7);
     configDraft.supportWhatsappNumber = workspace.platformConfig.supportWhatsappNumber;
     configDraft.supportEmail = workspace.platformConfig.supportEmail;
     configDraft.bankAccountName = workspace.platformConfig.bankAccountName;
     configDraft.bankAccountNumber = workspace.platformConfig.bankAccountNumber;
+    planDrafts.value = toPlanDrafts(workspace.platformConfig.pricingPlans);
     announcementText.value = workspace.platformConfig.globalAnnouncement?.message ?? "";
   }
 });

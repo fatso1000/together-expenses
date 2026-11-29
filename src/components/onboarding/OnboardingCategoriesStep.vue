@@ -49,7 +49,7 @@
             <div class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
               <span class="text-xs text-muted font-medium">{{ t("categories.previewLabel") }}</span>
               <div
-                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold text-text"
+                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold text-text"
                 :style="previewStyle"
               >
                 <CategoryIcon
@@ -161,7 +161,9 @@
               bare
             />
             <strong class="text-sm font-semibold text-text truncate">{{ cat.name }}</strong>
-            <Tag :value="t('categories.custom')" severity="success" />
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-accent">
+              {{ t("categories.custom") }}
+            </span>
           </div>
           <div class="flex items-center gap-1 shrink-0">
             <Button
@@ -222,7 +224,6 @@ import Card from "primevue/card";
 import ColorPicker from "primevue/colorpicker";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
-import Tag from "primevue/tag";
 import CategoryIcon from "@/components/CategoryIcon.vue";
 import { defaultCategoryDefinitions } from "@/stores/expenses";
 import {

@@ -14,12 +14,14 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { getFirebaseApp, getSharedFirestore } from "@/lib/firebase-client";
-import type { AppData } from "@/lib/types";
+import type { AppData, AppMode } from "@/lib/types";
 import { emptyData, parseBackup } from "@/lib/storage";
 import {
   DEFAULT_PLATFORM_CONFIG,
+  resolveInitialBusinessLifecycle,
   type AiUsageMonth,
   type AuditLogEntry,
+  type BusinessModePolicy,
   type EmailLogEntry,
   type ManagedAiConfig,
   type PlatformConfig,
@@ -35,6 +37,7 @@ import {
   type WorkspaceLifecycleStatus,
   type WorkspaceMember,
   type WorkspaceNotificationPrefs,
+  type WorkspaceQuotas,
 } from "@/lib/saas-types";
 
 const SUBCOLLECTION_KINDS = [
@@ -163,9 +166,13 @@ export async function createCloudWorkspace(
     planId?: string;
     planName?: string;
     monthlyBaseCents?: number;
+    maxUsers?: number;
+    maxProducts?: number;
     billingEmail?: string;
     trialDays?: number;
     graceDays?: number;
+    businessModePolicy?: BusinessModePolicy;
+    isPlatformOwner?: boolean;
   },
   database?: Firestore,
 ): Promise<WorkspaceDocument> {
@@ -173,9 +180,26 @@ export async function createCloudWorkspace(
   const now = Date.now();
   const workspaceId = crypto.randomUUID();
   const mode = params.initialData.profile?.mode ?? "personal";
+
+  if (
+    mode === "business" &&
+    params.businessModePolicy === "disabled" &&
+    !params.isPlatformOwner
+  ) {
+    throw new Error(
+      "Business mode is currently closed for self-signup. Contact support to activate a business plan.",
+    );
+  }
+
   const trialDays = params.trialDays ?? 14;
   const trialEndsAt = now + trialDays * 24 * 60 * 60 * 1000;
   const nextInvoiceDate = new Date(trialEndsAt).toISOString().slice(0, 10);
+  const lifecycleStatus: WorkspaceLifecycleStatus =
+    mode === "business"
+      ? params.isPlatformOwner
+        ? "active"
+        : resolveInitialBusinessLifecycle(params.businessModePolicy, trialDays)
+      : "active";
 
   const workspace: WorkspaceDocument = {
     id: workspaceId,
@@ -190,7 +214,7 @@ export async function createCloudWorkspace(
       : {}),
     ownerUid: params.ownerUid,
     ownerEmail: params.ownerEmail,
-    lifecycleStatus: mode === "business" ? "trial" : "active",
+    lifecycleStatus,
     billing: {
       planId: params.planId ?? (mode === "business" ? "small-shop" : "personal-free"),
       planName: params.planName ?? (mode === "business" ? "Small Shop" : "Personal Free"),
@@ -199,7 +223,7 @@ export async function createCloudWorkspace(
       currency: "NZD",
       billingEmail: params.billingEmail?.trim() || params.ownerEmail,
       billingCycleDay: Math.min(28, new Date(now).getDate()),
-      ...(mode === "business" ? { trialEndsAt } : {}),
+      ...(mode === "business" && lifecycleStatus === "trial" ? { trialEndsAt } : {}),
       nextInvoiceDate,
       overdueDays: 0,
       graceDays: params.graceDays ?? 7,
@@ -213,8 +237,8 @@ export async function createCloudWorkspace(
       extraMonthlyFeeCents: 0,
     },
     quotas: {
-      maxUsers: params.planId === "medium-business" ? 20 : 5,
-      maxProducts: params.planId === "medium-business" ? 5000 : 500,
+      maxUsers: params.maxUsers ?? (params.planId === "medium-business" ? 20 : 5),
+      maxProducts: params.maxProducts ?? (params.planId === "medium-business" ? 5000 : 500),
       maxMonthlyAiRequests: 500,
     },
     stats: {
@@ -605,14 +629,22 @@ export async function fetchAllWorkspaces(
 export async function updateWorkspaceAdminControl(
   workspaceId: string,
   patch: {
+    mode?: AppMode;
+    ownerUid?: string;
     lifecycleStatus?: WorkspaceLifecycleStatus;
     billing?: Partial<WorkspaceBilling>;
+    quotas?: Partial<WorkspaceQuotas>;
     managedAi?: Partial<ManagedAiConfig>;
     supportBanner?: WorkspaceBanner | null;
   },
   database?: Firestore,
 ): Promise<void> {
-  const updates: Record<string, unknown> = { updatedAt: Date.now() };
+  const firestore = db(database);
+  const now = Date.now();
+  const updates: Record<string, unknown> = { updatedAt: now };
+  if (patch.mode !== undefined) {
+    updates.mode = patch.mode;
+  }
   if (patch.lifecycleStatus !== undefined) {
     updates.lifecycleStatus = patch.lifecycleStatus;
   }
@@ -626,6 +658,13 @@ export async function updateWorkspaceAdminControl(
       }
     }
   }
+  if (patch.quotas) {
+    for (const [key, value] of Object.entries(patch.quotas)) {
+      if (value !== undefined) {
+        updates[`quotas.${key}`] = value;
+      }
+    }
+  }
   if (patch.managedAi) {
     for (const [key, value] of Object.entries(patch.managedAi)) {
       if (value !== undefined) {
@@ -633,7 +672,25 @@ export async function updateWorkspaceAdminControl(
       }
     }
   }
-  await updateDoc(doc(db(database), "workspaces", workspaceId), updates);
+  await updateDoc(doc(firestore, "workspaces", workspaceId), updates);
+
+  if (patch.mode !== undefined) {
+    await updateDoc(doc(firestore, "workspaces", workspaceId, "meta", "settings"), {
+      "profile.mode": patch.mode,
+      updatedAt: now,
+    }).catch(() => {});
+  }
+
+  if (patch.ownerUid && (patch.mode !== undefined || patch.lifecycleStatus !== undefined)) {
+    const memberUpdates: Record<string, unknown> = {};
+    if (patch.mode !== undefined) {
+      memberUpdates[`memberships.${workspaceId}.mode`] = patch.mode;
+    }
+    if (patch.lifecycleStatus !== undefined) {
+      memberUpdates[`memberships.${workspaceId}.lifecycleStatus`] = patch.lifecycleStatus;
+    }
+    await updateDoc(doc(firestore, "users", patch.ownerUid), memberUpdates).catch(() => {});
+  }
 }
 
 export async function fetchPlatformEmailLogs(

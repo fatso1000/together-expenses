@@ -47,9 +47,9 @@
             <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
               {{ t("weeklyLimit.targetSavings") }}
             </span>
-            <strong class="text-base font-bold tabular-nums text-accent inline-flex items-center gap-1.5">
+            <strong class="text-base font-bold tabular-nums text-accent inline-flex items-baseline gap-1.5">
               <span>{{ store.displayMoney(setup.targetWeeklySavingsCents.value) }}</span>
-              <Tag :value="`${setup.savingsRatePercent.value}%`" severity="success" />
+              <span class="text-xs font-semibold text-muted">({{ setup.savingsRatePercent.value }}%)</span>
             </strong>
           </div>
         </div>
@@ -170,7 +170,6 @@ import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import Select from "primevue/select";
 import SelectButton from "primevue/selectbutton";
-import Tag from "primevue/tag";
 import { useExpenses } from "@/stores/expenses";
 import { useI18n } from "@/lib/i18n";
 import {

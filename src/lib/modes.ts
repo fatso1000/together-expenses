@@ -246,6 +246,7 @@ export const MODE_CONFIG: Record<AppMode, ModeConfig> = {
     ],
     allowedRoutes: [
       "/",
+      "/onboarding",
       "/expenses",
       "/plan",
       "/reports",
@@ -306,6 +307,7 @@ export const MODE_CONFIG: Record<AppMode, ModeConfig> = {
     ],
     allowedRoutes: [
       "/",
+      "/onboarding",
       "/sales",
       "/expenses",
       "/products",

@@ -2,7 +2,7 @@
   <div class="w-full max-w-4xl mx-auto space-y-8 py-4 sm:py-8">
     <!-- Hero Intro -->
     <div class="text-center space-y-3 max-w-2xl mx-auto">
-      <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--surface-card)] border border-[var(--border)] text-xs font-semibold text-accent">
+      <div class="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-accent">
         <MapPin :size="13" />
         <span>New Zealand · NZD</span>
       </div>
@@ -70,11 +70,13 @@
         <div class="space-y-4">
           <div class="flex items-center justify-between gap-2">
             <div
-              class="w-12 h-12 rounded-2xl bg-[var(--success-bg)] text-accent flex items-center justify-center"
+              class="w-11 h-11 rounded-xl bg-[var(--success-bg)] text-accent flex items-center justify-center"
             >
-              <Wallet :size="24" />
+              <Wallet :size="22" />
             </div>
-            <Tag :value="t('onboarding.personalBadge')" severity="success" />
+            <span class="text-[11px] font-semibold uppercase tracking-widest text-accent">
+              {{ t("onboarding.personalBadge") }}
+            </span>
           </div>
 
           <div class="space-y-2">
@@ -86,12 +88,16 @@
             </p>
           </div>
 
-          <div class="flex flex-wrap gap-1.5">
-            <Tag :value="t('onboarding.personalTagPlan')" severity="secondary" />
-            <Tag :value="t('onboarding.personalTagBudget')" severity="secondary" />
-            <Tag :value="t('onboarding.personalTagGoals')" severity="secondary" />
-            <Tag :value="t('onboarding.personalTagPrices')" severity="secondary" />
-          </div>
+          <ul class="grid grid-cols-2 gap-x-3 gap-y-2 text-xs text-text m-0 pl-0 list-none pt-3 border-t border-white/8">
+            <li
+              v-for="item in personalHighlights"
+              :key="item"
+              class="flex items-center gap-1.5"
+            >
+              <Check :size="13" class="text-accent shrink-0" />
+              <span class="truncate">{{ t(item) }}</span>
+            </li>
+          </ul>
         </div>
 
         <Button
@@ -113,11 +119,13 @@
         <div class="space-y-4">
           <div class="flex items-center justify-between gap-2">
             <div
-              class="w-12 h-12 rounded-2xl bg-[var(--pill-bg)] text-accent flex items-center justify-center"
+              class="w-11 h-11 rounded-xl bg-black/25 border border-white/10 text-accent flex items-center justify-center"
             >
-              <Store :size="24" />
+              <Store :size="22" />
             </div>
-            <Tag :value="t('onboarding.businessBadge')" severity="info" />
+            <span class="text-[11px] font-semibold uppercase tracking-widest text-muted">
+              {{ t("onboarding.businessBadge") }}
+            </span>
           </div>
 
           <div class="space-y-2">
@@ -129,19 +137,57 @@
             </p>
           </div>
 
-          <div class="flex flex-wrap gap-1.5">
-            <Tag :value="t('onboarding.businessTagSales')" severity="secondary" />
-            <Tag :value="t('onboarding.businessTagStock')" severity="secondary" />
-            <Tag :value="t('onboarding.businessTagGst')" severity="secondary" />
-            <Tag :value="t('onboarding.businessTagProfit')" severity="secondary" />
-          </div>
+          <ul class="grid grid-cols-2 gap-x-3 gap-y-2 text-xs text-text m-0 pl-0 list-none pt-3 border-t border-white/8">
+            <li
+              v-for="item in businessHighlights"
+              :key="item"
+              class="flex items-center gap-1.5"
+            >
+              <Check :size="13" class="text-accent shrink-0" />
+              <span class="truncate">{{ t(item) }}</span>
+            </li>
+          </ul>
+
+          <p
+            v-if="isBusinessPaymentRequired"
+            class="text-xs text-[var(--warning-colour)] m-0 pt-2 border-t border-white/8 leading-relaxed"
+          >
+            {{ t("onboarding.businessPaymentGateNotice") }}
+          </p>
+          <p
+            v-else-if="isBusinessDisabled"
+            class="text-xs text-muted m-0 pt-2 border-t border-white/8 leading-relaxed"
+          >
+            {{ t("onboarding.businessClosedNotice") }}
+          </p>
         </div>
 
+        <a
+          v-if="isBusinessDisabled && whatsappUrl"
+          :href="whatsappUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="no-underline w-full"
+        >
+          <Button
+            type="button"
+            severity="secondary"
+            variant="outlined"
+            class="w-full inline-flex items-center justify-center gap-2 min-h-12"
+            data-testid="onboarding-business-contact"
+          >
+            <MessageCircle :size="16" />
+            <span>{{ t("onboarding.businessRequestAccess") }}</span>
+          </Button>
+        </a>
+
         <Button
+          v-else
           type="button"
           severity="secondary"
           variant="outlined"
           class="w-full inline-flex items-center justify-center gap-2 min-h-12"
+          :disabled="isBusinessDisabled"
           data-testid="onboarding-start-business"
           @click="emit('chooseBusiness')"
         >
@@ -207,13 +253,16 @@
 </template>
 
 <script setup lang="ts">
-import { shallowRef, useTemplateRef } from "vue";
+import { computed, shallowRef, useTemplateRef } from "vue";
+import { useRouter } from "vue-router";
 import {
   ArrowRight,
+  Check,
   Link2,
   Lock,
   LogIn,
   MapPin,
+  MessageCircle,
   Store,
   Upload,
   UserPlus,
@@ -221,9 +270,10 @@ import {
 } from "lucide-vue-next";
 import Button from "primevue/button";
 import Message from "primevue/message";
-import Tag from "primevue/tag";
 import { useAuth } from "@/stores/auth";
 import { useExpenses, friendlyError } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
+import { buildWhatsappSupportUrl } from "@/lib/saas-types";
 import { useI18n } from "@/lib/i18n";
 
 const emit = defineEmits<{
@@ -234,9 +284,44 @@ const emit = defineEmits<{
 
 const auth = useAuth();
 const store = useExpenses();
+const workspace = useWorkspace();
+const router = useRouter();
 const { t } = useI18n();
 const restoreError = shallowRef("");
 const backupInput = useTemplateRef<HTMLInputElement>("backupInput");
+
+const personalHighlights = [
+  "onboarding.personalTagPlan",
+  "onboarding.personalTagBudget",
+  "onboarding.personalTagGoals",
+  "onboarding.personalTagPrices",
+] as const;
+
+const businessHighlights = [
+  "onboarding.businessTagSales",
+  "onboarding.businessTagStock",
+  "onboarding.businessTagGst",
+  "onboarding.businessTagProfit",
+] as const;
+
+const isBusinessDisabled = computed(
+  () =>
+    !workspace.isPlatformOwner && workspace.businessModePolicy === "disabled",
+);
+
+const isBusinessPaymentRequired = computed(
+  () =>
+    !workspace.isPlatformOwner &&
+    workspace.businessModePolicy === "require_payment",
+);
+
+const whatsappUrl = computed(() =>
+  buildWhatsappSupportUrl({
+    phoneDigits: workspace.platformConfig.supportWhatsappNumber,
+    userEmail: auth.user.email,
+    topic: "Business Mode Access Request",
+  }),
+);
 
 function triggerRestore() {
   if (!auth.isAuthenticated) {
@@ -257,6 +342,7 @@ async function handleRestore(event: Event) {
     }
     const text = await file.text();
     await store.restore(text);
+    await router.replace("/");
   } catch (reason) {
     restoreError.value = friendlyError(reason);
   } finally {

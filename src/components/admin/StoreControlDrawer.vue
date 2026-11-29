@@ -20,11 +20,100 @@
       <Message v-if="errorMsg" severity="error" :closable="false">{{ errorMsg }}</Message>
       <Message v-if="successMsg" severity="success" :closable="false">{{ successMsg }}</Message>
 
-      <!-- 1. Lifecycle & Billing Controls -->
+      <!-- 1. Quick Access Gate & Mode / Plan Controls -->
       <Card class="card-inner">
         <template #content>
-          <div class="space-y-3.5">
-            <strong class="block text-sm font-bold text-text">{{ t("admin.lifecycleAndBilling") }}</strong>
+          <div class="space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="block text-sm font-bold text-text">{{ t("admin.lifecycleAndBilling") }}</strong>
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                {{ t(`billing.status.${lifecycleStatus}`) }}
+              </span>
+            </div>
+
+            <!-- One-click Access Enforcement -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <Button
+                type="button"
+                size="small"
+                :severity="lifecycleStatus === 'active' ? 'primary' : 'secondary'"
+                :variant="lifecycleStatus === 'active' ? undefined : 'outlined'"
+                class="text-xs! justify-center"
+                :disabled="busy"
+                @click="quickSetStatus('active')"
+              >
+                <Unlock :size="13" />
+                <span>{{ t("admin.quickActivate") }}</span>
+              </Button>
+              <Button
+                type="button"
+                size="small"
+                :severity="lifecycleStatus === 'pending_payment' ? 'warn' : 'secondary'"
+                :variant="lifecycleStatus === 'pending_payment' ? undefined : 'outlined'"
+                class="text-xs! justify-center"
+                :disabled="busy"
+                @click="quickSetStatus('pending_payment')"
+              >
+                <Lock :size="13" />
+                <span>{{ t("admin.quickBlockUnpaid") }}</span>
+              </Button>
+              <Button
+                type="button"
+                size="small"
+                :severity="lifecycleStatus === 'read_only' ? 'warn' : 'secondary'"
+                :variant="lifecycleStatus === 'read_only' ? undefined : 'outlined'"
+                class="text-xs! justify-center"
+                :disabled="busy"
+                @click="quickSetStatus('read_only')"
+              >
+                <span>{{ t("billing.status.read_only") }}</span>
+              </Button>
+              <Button
+                type="button"
+                size="small"
+                :severity="lifecycleStatus === 'suspended' ? 'danger' : 'secondary'"
+                :variant="lifecycleStatus === 'suspended' ? undefined : 'outlined'"
+                class="text-xs! justify-center"
+                :disabled="busy"
+                @click="quickSetStatus('suspended')"
+              >
+                <span>{{ t("billing.status.suspended") }}</span>
+              </Button>
+            </div>
+
+            <!-- Mode & Business Plan Controls -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/8">
+              <div class="flex flex-col gap-1">
+                <label for="ctrl-mode" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  {{ t("admin.workspaceModeLabel") }}
+                </label>
+                <Select
+                  v-model="workspaceMode"
+                  inputId="ctrl-mode"
+                  :options="modeOptions"
+                  optionLabel="label"
+                  optionValue="value"
+                  fluid
+                  @change="onModeChanged"
+                />
+              </div>
+
+              <div class="flex flex-col gap-1">
+                <label for="ctrl-plan" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  {{ t("admin.businessPlanLabel") }}
+                </label>
+                <Select
+                  v-model="planId"
+                  inputId="ctrl-plan"
+                  :options="planOptions"
+                  optionLabel="label"
+                  optionValue="value"
+                  fluid
+                  @change="onPlanChanged"
+                />
+              </div>
+            </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="flex flex-col gap-1">
                 <label for="ctrl-status" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -218,7 +307,7 @@
 
 <script setup lang="ts">
 import { computed, shallowRef, watch } from "vue";
-import { Sparkles } from "lucide-vue-next";
+import { Lock, Sparkles, Unlock } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import Drawer from "primevue/drawer";
@@ -229,7 +318,8 @@ import Textarea from "primevue/textarea";
 import ToggleSwitch from "primevue/toggleswitch";
 import { useWorkspace } from "@/stores/workspace";
 import { friendlyError } from "@/stores/expenses";
-import { parseOptionalMoney, today } from "@/lib/finance";
+import { money, parseOptionalMoney, today } from "@/lib/finance";
+import type { AppMode } from "@/lib/types";
 import type {
   StoreRole,
   WorkspaceDocument,
@@ -248,6 +338,8 @@ const emit = defineEmits<{
 const workspace = useWorkspace();
 const { t } = useI18n();
 
+const workspaceMode = shallowRef<AppMode>("business");
+const planId = shallowRef("small-shop");
 const lifecycleStatus = shallowRef<WorkspaceLifecycleStatus>("active");
 const monthlyFeeText = shallowRef("29.00");
 const overdueDaysText = shallowRef("0");
@@ -272,7 +364,21 @@ const busy = shallowRef(false);
 const errorMsg = shallowRef("");
 const successMsg = shallowRef("");
 
+const modeOptions = computed(() => [
+  { value: "personal" as const, label: t("onboarding.personalBadge") },
+  { value: "business" as const, label: t("onboarding.businessBadge") },
+]);
+
+const planOptions = computed(() => [
+  { value: "personal-free", label: "Personal Free ($0.00/mo)" },
+  ...workspace.platformConfig.pricingPlans.map((plan) => ({
+    value: plan.id,
+    label: `${plan.name} (${money(plan.monthlyPriceCents, "NZD")}/mo)`,
+  })),
+]);
+
 const lifecycleOptions = computed(() => [
+  { value: "pending_payment" as const, label: t("billing.status.pending_payment") },
   { value: "trial" as const, label: t("billing.status.trial") },
   { value: "active" as const, label: t("billing.status.active") },
   { value: "past_due" as const, label: t("billing.status.past_due") },
@@ -307,6 +413,8 @@ watch(
     if (!ws) return;
     errorMsg.value = "";
     successMsg.value = "";
+    workspaceMode.value = ws.mode;
+    planId.value = ws.billing.planId || (ws.mode === "business" ? "small-shop" : "personal-free");
     lifecycleStatus.value = ws.lifecycleStatus;
     monthlyFeeText.value = (ws.billing.monthlyBaseCents / 100).toFixed(2);
     overdueDaysText.value = String(ws.billing.overdueDays ?? 0);
@@ -322,19 +430,73 @@ watch(
   { immediate: true },
 );
 
+function onModeChanged() {
+  if (workspaceMode.value === "personal") {
+    planId.value = "personal-free";
+    monthlyFeeText.value = "0.00";
+  } else if (planId.value === "personal-free") {
+    const firstPlan = workspace.platformConfig.pricingPlans[0];
+    if (firstPlan) {
+      planId.value = firstPlan.id;
+      monthlyFeeText.value = (firstPlan.monthlyPriceCents / 100).toFixed(2);
+    }
+  }
+}
+
+function onPlanChanged() {
+  if (planId.value === "personal-free") {
+    workspaceMode.value = "personal";
+    monthlyFeeText.value = "0.00";
+    return;
+  }
+  const match = workspace.platformConfig.pricingPlans.find((p) => p.id === planId.value);
+  if (match) {
+    workspaceMode.value = "business";
+    monthlyFeeText.value = (match.monthlyPriceCents / 100).toFixed(2);
+  }
+}
+
+async function quickSetStatus(nextStatus: WorkspaceLifecycleStatus) {
+  lifecycleStatus.value = nextStatus;
+  await saveControls();
+}
+
 async function saveControls() {
   if (!props.target) return;
   busy.value = true;
   errorMsg.value = "";
   successMsg.value = "";
   try {
+    const selectedPlan = workspace.platformConfig.pricingPlans.find(
+      (p) => p.id === planId.value,
+    );
+    const resolvedPlanName =
+      planId.value === "personal-free"
+        ? "Personal Free"
+        : selectedPlan?.name ?? props.target.billing.planName;
+
     await workspace.adminUpdateWorkspace(props.target.id, {
+      mode: workspaceMode.value,
+      ownerUid: props.target.ownerUid,
       lifecycleStatus: lifecycleStatus.value,
       billing: {
+        planId: planId.value,
+        planName: resolvedPlanName,
         monthlyBaseCents: parseOptionalMoney(monthlyFeeText.value),
-        overdueDays: Math.max(0, Number.parseInt(overdueDaysText.value, 10) || 0),
+        overdueDays:
+          lifecycleStatus.value === "active"
+            ? 0
+            : Math.max(0, Number.parseInt(overdueDaysText.value, 10) || 0),
         graceDays: Math.max(0, Number.parseInt(graceDaysText.value, 10) || 7),
       },
+      ...(selectedPlan
+        ? {
+            quotas: {
+              maxUsers: selectedPlan.maxUsers,
+              maxProducts: selectedPlan.maxProducts,
+            },
+          }
+        : {}),
     });
     successMsg.value = t("admin.storeUpdatedToast");
   } catch (reason) {

@@ -240,7 +240,13 @@ export const dailyBillingAutomation = onSchedule(
     for (const wsDoc of wsSnap.docs) {
       const ws = wsDoc.data() as Record<string, unknown>;
       const status = String(ws.lifecycleStatus ?? "active");
-      if (status === "archived" || status === "suspended") continue;
+      if (
+        status === "pending_payment" ||
+        status === "archived" ||
+        status === "suspended"
+      ) {
+        continue;
+      }
 
       const billing = (ws.billing ?? {}) as Record<string, unknown>;
       const managedAi = (ws.managedAi ?? {}) as Record<string, unknown>;

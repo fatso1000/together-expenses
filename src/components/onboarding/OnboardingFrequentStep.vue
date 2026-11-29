@@ -202,11 +202,13 @@
               <div class="flex items-center gap-3 min-w-0">
                 <CategoryIcon :category="payment.category" />
                 <div class="min-w-0">
-                  <div class="flex items-center gap-2 flex-wrap">
+                  <div class="flex items-baseline gap-2 flex-wrap">
                     <strong class="text-sm font-bold text-text truncate">
                       {{ payment.name }}
                     </strong>
-                    <Tag :value="frequencyText(payment.frequency)" severity="secondary" />
+                    <span class="text-[11px] font-medium uppercase tracking-wider text-muted">
+                      {{ frequencyText(payment.frequency) }}
+                    </span>
                   </div>
                   <span class="text-xs text-muted tabular-nums">
                     {{ store.displayMoney(payment.amount) }} (~{{ store.displayMoney(frequencyToWeekly(payment.amount, payment.frequency)) }}/wk)
@@ -258,7 +260,6 @@ import DatePicker from "primevue/datepicker";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import Select from "primevue/select";
-import Tag from "primevue/tag";
 import CategoryIcon from "@/components/CategoryIcon.vue";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import {

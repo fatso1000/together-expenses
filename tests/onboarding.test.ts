@@ -192,11 +192,27 @@ test("en.json and es.json maintain full parity for onboarding and sync keys", ()
     collectLeafKeys(en.sync),
     "es.sync and en.sync must have identical key sets",
   );
+
+  assert.ok(en.intro, "en.intro must exist");
+  assert.ok(es.intro, "es.intro must exist");
+  assert.deepEqual(
+    collectLeafKeys(es.intro),
+    collectLeafKeys(en.intro),
+    "es.intro and en.intro must have identical key sets",
+  );
 });
 
-test("App.vue mounts OnboardingFlow and DeviceSync uses DatabaseConnectCard & canonical /settings/data link", () => {
+test("App.vue mounts ProductIntroLanding & WorkspaceBlockedGate, /onboarding route hosts OnboardingFlow, and DeviceSync uses canonical link", () => {
   const appContent = fs.readFileSync(
     path.resolve(__dirname, "../src/App.vue"),
+    "utf-8",
+  );
+  const mainContent = fs.readFileSync(
+    path.resolve(__dirname, "../src/main.ts"),
+    "utf-8",
+  );
+  const onboardingViewContent = fs.readFileSync(
+    path.resolve(__dirname, "../src/views/Onboarding.vue"),
     "utf-8",
   );
   const deviceSyncContent = fs.readFileSync(
@@ -204,8 +220,12 @@ test("App.vue mounts OnboardingFlow and DeviceSync uses DatabaseConnectCard & ca
     "utf-8",
   );
 
-  assert.match(appContent, /import\s+OnboardingFlow\s+from/);
-  assert.match(appContent, /<OnboardingFlow\b[^>]*v-if="store\.showOnboarding"/);
+  assert.match(appContent, /import\s+ProductIntroLanding\s+from/);
+  assert.match(appContent, /<ProductIntroLanding\b[^>]*v-else-if="store\.showOnboarding"/);
+  assert.match(appContent, /import\s+WorkspaceBlockedGate\s+from/);
+  assert.match(appContent, /<WorkspaceBlockedGate\b[^>]*v-else-if="workspace\.isHardBlocked"/);
+  assert.match(mainContent, /path:\s*["']\/onboarding["']/);
+  assert.match(onboardingViewContent, /import\s+OnboardingFlow\s+from/);
   assert.match(deviceSyncContent, /import\s+DatabaseConnectCard\s+from/);
   assert.match(deviceSyncContent, /buildPrivateSyncLink/);
 });

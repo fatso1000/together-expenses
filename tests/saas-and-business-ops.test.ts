@@ -15,7 +15,9 @@ import {
   buildWhatsappSupportUrl,
   canAccessRouteForRole,
   hasStorePermission,
+  isWorkspaceHardBlocked,
   isWorkspaceWriteBlocked,
+  resolveInitialBusinessLifecycle,
 } from "../src/lib/saas-types.ts";
 import {
   AI_PROVIDERS,
@@ -103,8 +105,22 @@ test("RBAC permissions, route guards, lifecycle write locks, and WhatsApp URL bu
 
   assert.equal(isWorkspaceWriteBlocked("active"), false);
   assert.equal(isWorkspaceWriteBlocked("past_due"), false);
+  assert.equal(isWorkspaceWriteBlocked("pending_payment"), true);
   assert.equal(isWorkspaceWriteBlocked("read_only"), true);
   assert.equal(isWorkspaceWriteBlocked("suspended"), true);
+
+  assert.equal(isWorkspaceHardBlocked("active"), false);
+  assert.equal(isWorkspaceHardBlocked("trial"), false);
+  assert.equal(isWorkspaceHardBlocked("read_only"), false);
+  assert.equal(isWorkspaceHardBlocked("pending_payment"), true);
+  assert.equal(isWorkspaceHardBlocked("suspended"), true);
+  assert.equal(isWorkspaceHardBlocked("archived"), true);
+
+  assert.equal(resolveInitialBusinessLifecycle("require_payment", 14), "pending_payment");
+  assert.equal(resolveInitialBusinessLifecycle("open", 14), "trial");
+  assert.equal(resolveInitialBusinessLifecycle("open", 0), "active");
+  assert.equal(isRouteAllowedInMode("/onboarding", "personal"), true);
+  assert.equal(isRouteAllowedInMode("/onboarding", "business"), true);
 
   const waUrl = buildWhatsappSupportUrl({
     phoneDigits: "+64 21-555-0199",

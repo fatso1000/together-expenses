@@ -529,7 +529,9 @@ export const useExpenses = defineStore("expenses", () => {
     () => !auth.isAuthenticated || onboardingPending.value,
   );
   if (pendingConnection.value) {
-    const targetHash = showOnboarding.value ? "#/" : "#/settings/data";
+    const targetHash = showOnboarding.value
+      ? "#/onboarding?view=connect"
+      : "#/settings/data";
     history.replaceState(
       null,
       "",

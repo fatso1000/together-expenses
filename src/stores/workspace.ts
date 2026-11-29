@@ -4,9 +4,12 @@ import { useAuth } from "@/stores/auth";
 import {
   DEFAULT_PLATFORM_CONFIG,
   hasStorePermission,
+  isWorkspaceHardBlocked,
   isWorkspaceWriteBlocked,
   type AiUsageMonth,
   type AuditLogEntry,
+  type BillingPlan,
+  type BusinessModePolicy,
   type EmailLogEntry,
   type ManagedAiConfig,
   type PlatformConfig,
@@ -23,6 +26,7 @@ import {
   type WorkspaceLifecycleStatus,
   type WorkspaceMember,
   type WorkspaceNotificationPrefs,
+  type WorkspaceQuotas,
 } from "@/lib/saas-types";
 import {
   acceptWorkspaceInvite,
@@ -55,7 +59,7 @@ import {
   updateWorkspaceNotificationPrefs,
   upsertUserProfile,
 } from "@/lib/workspace-cloud";
-import type { AppData } from "@/lib/types";
+import type { AppData, AppMode } from "@/lib/types";
 import { today } from "@/lib/finance";
 import { setManagedAiRuntimeContext } from "@/lib/ai-provider";
 
@@ -127,9 +131,23 @@ export const useWorkspace = defineStore("workspace", () => {
     () => Boolean(impersonation.value && !impersonation.value.writeEnabled),
   );
 
+  const businessModePolicy = computed<BusinessModePolicy>(
+    () => platformConfig.value.businessModePolicy ?? "open",
+  );
+
+  const enabledPricingPlans = computed<BillingPlan[]>(() =>
+    platformConfig.value.pricingPlans.filter((plan) => plan.enabled !== false),
+  );
+
   const isLifecycleBlocked = computed(() =>
     isWorkspaceWriteBlocked(activeWorkspace.value?.lifecycleStatus),
   );
+
+  const isHardBlocked = computed(() => {
+    if (!auth.isAuthenticated || !activeWorkspace.value) return false;
+    if (impersonation.value || isPlatformOwner.value) return false;
+    return isWorkspaceHardBlocked(activeWorkspace.value.lifecycleStatus);
+  });
 
   const isWriteBlocked = computed(() => {
     if (!auth.isAuthenticated || !activeWorkspace.value) return false;
@@ -147,8 +165,14 @@ export const useWorkspace = defineStore("workspace", () => {
     if (isReadOnlyImpersonation.value) {
       return "Backoffice Read-Only Support Mode is active. Enable Write Access in the top banner to make changes.";
     }
+    if (activeWorkspace.value?.lifecycleStatus === "pending_payment") {
+      return "This business workspace is awaiting payment confirmation before activation.";
+    }
     if (activeWorkspace.value?.lifecycleStatus === "suspended") {
       return "This workspace is suspended due to overdue billing. Contact support to restore access.";
+    }
+    if (activeWorkspace.value?.lifecycleStatus === "archived") {
+      return "This workspace has been archived. Contact support if you need access restored.";
     }
     if (activeWorkspace.value?.lifecycleStatus === "read_only") {
       return "This workspace is in Read-Only grace mode due to an overdue invoice. Pay the open invoice or contact support.";
@@ -297,9 +321,13 @@ export const useWorkspace = defineStore("workspace", () => {
       planId: plan?.id,
       planName: plan?.name,
       monthlyBaseCents: plan?.monthlyPriceCents,
+      maxUsers: plan?.maxUsers,
+      maxProducts: plan?.maxProducts,
       billingEmail: params.billingEmail,
       trialDays: plan?.trialDays ?? platformConfig.value.defaultTrialDays,
       graceDays: platformConfig.value.defaultGraceDays,
+      businessModePolicy: businessModePolicy.value,
+      isPlatformOwner: isPlatformOwner.value,
     });
     if (userProfile.value) {
       userProfile.value = {
@@ -546,24 +574,48 @@ export const useWorkspace = defineStore("workspace", () => {
     impersonation.value = null;
   }
 
+  async function refreshActiveWorkspace(): Promise<WorkspaceDocument | null> {
+    if (!activeWorkspace.value) return null;
+    loading.value = true;
+    try {
+      const fresh = await fetchWorkspaceDoc(activeWorkspace.value.id);
+      if (fresh) {
+        activeWorkspace.value = fresh;
+      }
+      return fresh;
+    } finally {
+      loading.value = false;
+    }
+  }
+
   async function adminUpdateWorkspace(
     workspaceId: string,
     patch: {
+      mode?: AppMode;
+      ownerUid?: string;
       lifecycleStatus?: WorkspaceLifecycleStatus;
       billing?: Partial<WorkspaceBilling>;
+      quotas?: Partial<WorkspaceQuotas>;
       managedAi?: Partial<ManagedAiConfig>;
       supportBanner?: WorkspaceBanner | null;
     },
   ) {
     if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
-    await updateWorkspaceAdminControl(workspaceId, patch);
+    const existing = allWorkspaces.value.find((w) => w.id === workspaceId);
+    const ownerUid = patch.ownerUid ?? existing?.ownerUid;
+    await updateWorkspaceAdminControl(workspaceId, {
+      ...patch,
+      ...(ownerUid ? { ownerUid } : {}),
+    });
     allWorkspaces.value = allWorkspaces.value.map((ws) => {
       if (ws.id !== workspaceId) return ws;
       return {
         ...ws,
+        ...(patch.mode ? { mode: patch.mode } : {}),
         ...(patch.lifecycleStatus ? { lifecycleStatus: patch.lifecycleStatus } : {}),
         ...(patch.supportBanner !== undefined ? { supportBanner: patch.supportBanner } : {}),
         billing: patch.billing ? { ...ws.billing, ...patch.billing } : ws.billing,
+        quotas: patch.quotas ? { ...ws.quotas, ...patch.quotas } : ws.quotas,
         managedAi: patch.managedAi ? { ...ws.managedAi, ...patch.managedAi } : ws.managedAi,
         updatedAt: Date.now(),
       };
@@ -806,6 +858,7 @@ export const useWorkspace = defineStore("workspace", () => {
         userProfile.value = null;
         activeWorkspace.value = null;
         impersonation.value = null;
+        void initPlatformConfig();
       }
     },
     { immediate: true },
@@ -821,6 +874,9 @@ export const useWorkspace = defineStore("workspace", () => {
     isManagedAiActive,
     isReadOnlyImpersonation,
     isLifecycleBlocked,
+    isHardBlocked,
+    businessModePolicy,
+    enabledPricingPlans,
     isWriteBlocked,
     writeBlockedReason,
     impersonation,
@@ -843,6 +899,7 @@ export const useWorkspace = defineStore("workspace", () => {
     initPlatformConfig,
     bootstrapForAuthenticatedUser,
     selectWorkspace,
+    refreshActiveWorkspace,
     createNewWorkspaceFromData,
     persistAppDataToCloud,
     recordAudit,

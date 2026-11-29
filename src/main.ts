@@ -20,6 +20,7 @@ import BillingSettings from "@/views/settings/BillingSettings.vue";
 import TeamSettings from "@/views/settings/TeamSettings.vue";
 import DocsSupport from "@/views/DocsSupport.vue";
 import AdminBackoffice from "@/views/AdminBackoffice.vue";
+import Onboarding from "@/views/Onboarding.vue";
 import { i18nPlugin } from "@/lib/i18n";
 import { isRouteAllowedInMode } from "@/lib/modes";
 import { canAccessRouteForRole } from "@/lib/saas-types";
@@ -128,6 +129,11 @@ export const router = createRouter({
       path: "/settings/team",
       component: TeamSettings,
       meta: { titleKey: "nav.settingsTeam", title: "Team & Access", modes: ["business"] },
+    },
+    {
+      path: "/onboarding",
+      component: Onboarding,
+      meta: { titleKey: "onboarding.pageTitle", title: "Onboarding" },
     },
     {
       path: "/docs",

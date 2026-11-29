@@ -11,12 +11,15 @@ export type StoreRole =
   | "viewer";
 
 export type WorkspaceLifecycleStatus =
+  | "pending_payment"
   | "trial"
   | "active"
   | "past_due"
   | "read_only"
   | "suspended"
   | "archived";
+
+export type BusinessModePolicy = "open" | "require_payment" | "disabled";
 
 export type InvoiceStatus = "open" | "paid" | "overdue" | "void";
 
@@ -118,6 +121,7 @@ export interface BillingPlan {
   trialDays: number;
   features: string[];
   recommended?: boolean;
+  enabled?: boolean;
 }
 
 export interface WorkspaceBilling {
@@ -312,6 +316,7 @@ export interface PlatformConfig {
   bankReferencePrefix: string;
   defaultTrialDays: number;
   defaultGraceDays: number;
+  businessModePolicy?: BusinessModePolicy;
   globalAnnouncement?: WorkspaceBanner | null;
   pricingPlans: BillingPlan[];
   updatedAt: number;
@@ -387,6 +392,7 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   bankReferencePrefix: "TGB",
   defaultTrialDays: 14,
   defaultGraceDays: 7,
+  businessModePolicy: "open",
   globalAnnouncement: null,
   pricingPlans: [...DEFAULT_PRICING_PLANS],
   updatedAt: 0,
@@ -411,8 +417,33 @@ export function buildWhatsappSupportUrl(params: {
   return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join("\n"))}`;
 }
 
+export function isWorkspaceHardBlocked(
+  status: WorkspaceLifecycleStatus | undefined,
+): boolean {
+  return (
+    status === "pending_payment" ||
+    status === "suspended" ||
+    status === "archived"
+  );
+}
+
 export function isWorkspaceWriteBlocked(
   status: WorkspaceLifecycleStatus | undefined,
 ): boolean {
-  return status === "read_only" || status === "suspended" || status === "archived";
+  return (
+    status === "pending_payment" ||
+    status === "read_only" ||
+    status === "suspended" ||
+    status === "archived"
+  );
+}
+
+export function resolveInitialBusinessLifecycle(
+  policy: BusinessModePolicy | undefined,
+  trialDays: number,
+): WorkspaceLifecycleStatus {
+  if (policy === "require_payment") {
+    return "pending_payment";
+  }
+  return trialDays > 0 ? "trial" : "active";
 }

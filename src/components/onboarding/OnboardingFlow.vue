@@ -17,9 +17,24 @@
     <!-- Top Bar -->
     <header class="sticky top-0 z-20 px-4 sm:px-6 py-3.5 backdrop-blur-md bg-[var(--app-header-bg)] border-b border-[var(--border)] flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 min-w-0">
+        <Button
+          type="button"
+          severity="secondary"
+          variant="text"
+          size="small"
+          class="inline-flex items-center gap-1 px-2! text-xs! shrink-0"
+          data-testid="onboarding-back-home"
+          @click="goHome"
+        >
+          <ChevronLeft :size="15" />
+          <span class="hidden sm:inline">
+            {{ store.showOnboarding ? t("onboarding.backToIntro") : t("nav.overview") }}
+          </span>
+        </Button>
+
         <img
           src="/icon.svg"
-          class="w-8 h-8 shrink-0"
+          class="w-7 h-7 shrink-0"
           alt="App Icon"
         />
         <span class="text-base font-bold text-text truncate">
@@ -61,7 +76,7 @@
           variant="text"
           size="small"
           data-testid="onboarding-skip"
-          @click="store.skipOnboarding()"
+          @click="handleSkip"
         >
           {{ t("onboarding.skipForNow") }}
         </Button>
@@ -325,7 +340,7 @@
               type="button"
               severity="primary"
               class="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-12 px-6"
-              @click="store.closeOnboarding()"
+              @click="finishAndOpenDashboard"
             >
               <span>{{ t("onboarding.openDashboard") }}</span>
               <ArrowRight :size="17" />
@@ -338,12 +353,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, shallowRef, watch } from "vue";
+import { computed, onMounted, shallowRef, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronLeft,
   CloudDownload,
   Copy,
   Languages,
@@ -381,18 +398,45 @@ defineProps<{
 
 const auth = useAuth();
 const store = useExpenses();
+const route = useRoute();
+const router = useRouter();
 const { t, locale, toggleLocale } = useI18n();
 const setup = useOnboardingSetup();
 
 type ViewMode = "welcome" | "connect" | "setup" | "sync-ready";
 
 const viewMode = shallowRef<ViewMode>(
-  auth.isAuthenticated && store.pendingConnection ? "connect" : "welcome",
+  auth.isAuthenticated &&
+    (store.pendingConnection || route.query.view === "connect")
+    ? "connect"
+    : "welcome",
 );
 const pendingMode = shallowRef<AppMode | null>(null);
 const pendingConnect = shallowRef(false);
 const createdSyncKey = shallowRef("");
 const linkCopied = shallowRef(false);
+
+onMounted(() => {
+  if (route.query.view === "connect" && !auth.isAuthenticated) {
+    pendingConnect.value = true;
+  } else if (route.query.mode === "personal" || route.query.mode === "business") {
+    requestModeSetup(route.query.mode);
+  }
+});
+
+function goHome() {
+  void router.push("/");
+}
+
+function handleSkip() {
+  store.skipOnboarding();
+  void router.replace("/");
+}
+
+function finishAndOpenDashboard() {
+  store.closeOnboarding();
+  void router.replace("/");
+}
 
 const progressPercent = computed(() =>
   Math.round(((setup.currentStepIndex.value + 1) / setup.steps.value.length) * 100),
@@ -478,6 +522,7 @@ function handleBack() {
 
 function onDatabaseConnected() {
   store.closeOnboarding();
+  void router.replace("/");
 }
 
 async function handleFinish() {
@@ -486,7 +531,9 @@ async function handleFinish() {
   if (result.syncEnabled && result.syncKey) {
     createdSyncKey.value = result.syncKey;
     viewMode.value = "sync-ready";
+    return;
   }
+  void router.replace("/");
 }
 
 async function copyCreatedLink() {

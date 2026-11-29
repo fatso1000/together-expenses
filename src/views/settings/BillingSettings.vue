@@ -424,6 +424,7 @@ const lifecycleSeverity = computed<"success" | "info" | "warn" | "danger" | "sec
       return "success";
     case "trial":
       return "info";
+    case "pending_payment":
     case "past_due":
       return "warn";
     case "read_only":
@@ -439,6 +440,13 @@ const statusBanner = computed<{
   title: string;
   detail: string;
 } | null>(() => {
+  if (lifecycleStatus.value === "pending_payment") {
+    return {
+      severity: "warn",
+      title: t("billing.gatePendingTitle"),
+      detail: t("billing.gatePendingSubtitle"),
+    };
+  }
   if (lifecycleStatus.value === "suspended") {
     return {
       severity: "error",

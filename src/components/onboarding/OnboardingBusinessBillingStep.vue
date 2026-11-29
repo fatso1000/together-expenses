@@ -33,12 +33,12 @@
         <div class="flex items-center justify-between gap-2 w-full">
           <div class="flex items-center gap-2 min-w-0">
             <span class="text-base font-bold text-text truncate">{{ plan.name }}</span>
-            <Tag
+            <span
               v-if="plan.recommended"
-              :value="t('billing.recommended')"
-              severity="success"
-              class="text-[10px]!"
-            />
+              class="text-[10px] font-semibold uppercase tracking-widest text-accent shrink-0"
+            >
+              {{ t("billing.recommended") }}
+            </span>
           </div>
           <CheckCircle2
             v-if="setup.businessForm.billingPlanId === plan.id"
@@ -79,13 +79,22 @@
         <div class="space-y-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-semibold text-text">
-              {{ t("billing.trialIncluded", { days: selectedPlan.trialDays }) }}
+              {{
+                requiresUpfrontPayment
+                  ? t("billing.paymentRequiredBeforeActivation")
+                  : t("billing.trialIncluded", { days: selectedPlan.trialDays })
+              }}
             </span>
-            <Tag
-              :value="t('billing.noCardNeededToday')"
-              severity="info"
-              class="text-[10px]!"
-            />
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider"
+              :class="requiresUpfrontPayment ? 'text-[var(--warning-colour)]' : 'text-accent'"
+            >
+              {{
+                requiresUpfrontPayment
+                  ? t("billing.status.pending_payment")
+                  : t("billing.noCardNeededToday")
+              }}
+            </span>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -135,7 +144,6 @@ import { Check, CheckCircle2, CreditCard, MessageCircle } from "lucide-vue-next"
 import Button from "primevue/button";
 import Card from "primevue/card";
 import InputText from "primevue/inputtext";
-import Tag from "primevue/tag";
 import { useWorkspace } from "@/stores/workspace";
 import { useAuth } from "@/stores/auth";
 import { buildWhatsappSupportUrl, DEFAULT_PRICING_PLANS } from "@/lib/saas-types";
@@ -152,9 +160,15 @@ const auth = useAuth();
 const { t } = useI18n();
 
 const plans = computed(() =>
-  workspace.platformConfig.pricingPlans.length
-    ? workspace.platformConfig.pricingPlans
+  workspace.enabledPricingPlans.length
+    ? workspace.enabledPricingPlans
     : [...DEFAULT_PRICING_PLANS],
+);
+
+const requiresUpfrontPayment = computed(
+  () =>
+    !workspace.isPlatformOwner &&
+    workspace.businessModePolicy === "require_payment",
 );
 
 const selectedPlan = computed(

@@ -322,6 +322,7 @@
 
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef } from "vue";
+import { useRouter } from "vue-router";
 import {
   AlertTriangle,
   Database,
@@ -346,6 +347,7 @@ import Tag from "primevue/tag";
 import { useConfirm } from "primevue/useconfirm";
 
 const store = useExpenses();
+const router = useRouter();
 const confirm = useConfirm();
 const { t } = useI18n();
 const error = shallowRef("");
@@ -465,6 +467,7 @@ function confirmSwitchMode() {
       try {
         await store.resetAndSwitchMode();
         error.value = "";
+        await router.push("/onboarding");
       } catch (reason) {
         error.value = friendlyError(reason);
       }

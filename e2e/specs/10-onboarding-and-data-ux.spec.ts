@@ -3,8 +3,11 @@ import { test, expect } from "../fixtures/base.fixture";
 const SAMPLE_VALID_KEY = "a".repeat(58) + "9876fe";
 
 test.describe("Onboarding & Intuitive Data Settings UX", () => {
-  test("shows onboarding welcome screen on fresh empty install", async ({ app }) => {
+  test("shows product intro landing on fresh empty install and navigates to /onboarding", async ({ app }) => {
     await app.goto("/");
+
+    await expect(app.page.getByTestId("product-intro-landing")).toBeVisible();
+    await app.page.getByTestId("intro-get-started").click();
 
     await expect(app.page.getByTestId("onboarding-flow")).toBeVisible();
     await expect(app.page.getByTestId("onboarding-start-scratch")).toBeVisible();
@@ -20,6 +23,7 @@ test.describe("Onboarding & Intuitive Data Settings UX", () => {
 
     await app.goto("/");
 
+    await expect(app.page.getByTestId("product-intro-landing")).toHaveCount(0);
     await expect(app.page.getByTestId("onboarding-flow")).toHaveCount(0);
     await expect(app.page.locator(".page-heading")).toBeVisible();
   });
@@ -30,6 +34,7 @@ test.describe("Onboarding & Intuitive Data Settings UX", () => {
     await app.seedStorage();
     await app.goto("/");
 
+    await expect(app.page.getByTestId("product-intro-landing")).toHaveCount(0);
     await expect(app.page.getByTestId("onboarding-flow")).toHaveCount(0);
     await expect(app.page.locator(".page-heading")).toBeVisible();
   });
@@ -38,6 +43,8 @@ test.describe("Onboarding & Intuitive Data Settings UX", () => {
     app,
   }) => {
     await app.goto("/");
+    await expect(app.page.getByTestId("product-intro-landing")).toBeVisible();
+    await app.page.getByTestId("intro-get-started").click();
     await expect(app.page.getByTestId("onboarding-flow")).toBeVisible();
 
     // Start guided setup
