@@ -124,45 +124,7 @@
           <SidebarFooter>
             <SidebarMenu>
               <SidebarMenuItem>
-                <WorkspaceSwitcher :expanded="isMobile || open" />
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton :is-active="currentTab === '/docs'">
-                  <RouterLink
-                    to="/docs"
-                    :aria-label="t('docs.navTitle')"
-                    :class="{ active: currentTab === '/docs' }"
-                    class="inline-flex w-full min-w-0 items-center gap-2.5 whitespace-nowrap"
-                  >
-                    <BookOpen :size="18" class="shrink-0" />
-                    <span v-if="isMobile || open" class="truncate">{{ t("docs.navTitle") }}</span>
-                  </RouterLink>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <AccountBadge :expanded="isMobile || open" />
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <Button
-                  type="button"
-                  variant="text"
-                  severity="secondary"
-                  class="lang-toggle-btn w-full! gap-2!"
-                  :class="
-                    !isMobile && !open
-                      ? 'justify-center! px-0! py-2!'
-                      : 'justify-start! px-2.5! py-2!'
-                  "
-                  :aria-label="t('common.toggleLanguage')"
-                  :title="t('common.toggleLanguage')"
-                  @click="switchLanguage"
-                >
-                  <Languages :size="18" class="shrink-0" />
-                  <span v-if="isMobile || open" class="lang-code uppercase text-xs font-semibold">{{ locale }}</span>
-                  <span v-if="isMobile || open" class="text-xs text-muted truncate">
-                    {{ locale === "en" ? "English" : "Español" }}
-                  </span>
-                </Button>
+                <SidebarAccountMenu :expanded="isMobile || open" />
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarFooter>
@@ -535,7 +497,6 @@ import {
   PanelLeftOpen,
   ChevronLeft,
   ChevronRight,
-  Languages,
   Settings as SettingsIcon,
   SlidersHorizontal,
   Target,
@@ -554,10 +515,9 @@ import SaleForm from "@/components/business/SaleForm.vue";
 import DailyCloseDrawer from "@/components/business/DailyCloseDrawer.vue";
 import QuickPaymentDrawer from "@/components/business/QuickPaymentDrawer.vue";
 import IncomeForm from "@/components/IncomeForm.vue";
-import AccountBadge from "@/components/auth/AccountBadge.vue";
 import AuthModal from "@/components/auth/AuthModal.vue";
 import EmailVerificationGate from "@/components/auth/EmailVerificationGate.vue";
-import WorkspaceSwitcher from "@/components/WorkspaceSwitcher.vue";
+import SidebarAccountMenu from "@/components/SidebarAccountMenu.vue";
 import DashboardCustomizer from "@/components/DashboardCustomizer.vue";
 import MobileDockBar from "@/components/MobileDockBar.vue";
 import OnboardingFlow from "@/components/onboarding/OnboardingFlow.vue";
@@ -606,12 +566,7 @@ async function exitImpersonationToAdmin() {
 const route = useRoute();
 const router = useRouter();
 const toast = useToast();
-const { t, locale, toggleLocale } = useI18n();
-
-function switchLanguage() {
-  toggleLocale();
-  store.message = t("common.languageChanged");
-}
+const { t } = useI18n();
 
 // The mobile dock grows by the iOS home-indicator inset, so content padding and
 // floating toasts must include it or they end up hidden behind the dock.

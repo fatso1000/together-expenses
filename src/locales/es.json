@@ -1523,6 +1523,7 @@
   },
   "workspace": {
     "activeStore": "Negocio activo",
+    "joinStore": "Unirme",
     "saveToCloud": "Guardar en el espacio en la nube",
     "savedToCloudToast": "Guardado en tu espacio en la nube",
     "selectStore": "Elegí un negocio",

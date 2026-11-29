@@ -1523,6 +1523,7 @@
   },
   "workspace": {
     "activeStore": "Active store",
+    "joinStore": "Join",
     "saveToCloud": "Save to cloud workspace",
     "savedToCloudToast": "Saved to your cloud workspace",
     "selectStore": "Select a store",

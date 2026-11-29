@@ -489,6 +489,28 @@ export const DrawerPreset = definePreset(Aura, {
         borderRadius: "1.25rem",
       },
     },
+    menu: {
+      root: {
+        background: "var(--surface-drawer)",
+        borderColor: "var(--surface-drawer-border)",
+        color: "var(--text-color)",
+        borderRadius: "0.875rem",
+        shadow: "0 14px 36px rgba(0, 0, 0, 0.5)",
+      },
+      list: {
+        padding: "0.375rem",
+        gap: "0.125rem",
+      },
+      submenuLabel: {
+        padding: "0.375rem 0.625rem 0.25rem",
+        fontSize: "0.6875rem",
+        fontWeight: "600",
+        color: "rgba(226, 237, 232, 0.56)",
+      },
+      separator: {
+        borderColor: "var(--border)",
+      },
+    },
     message: {
       root: {
         borderRadius: "0.75rem",
