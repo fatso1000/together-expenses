@@ -211,11 +211,25 @@ export const adminAssignUserToStore = onCall(
 );
 
 /**
- * Daily billing & grace-period automation (08:00 NZST).
- * - Generates monthly invoices for business workspaces whose nextInvoiceDate <= today
+ * Returns YYYY-MM-DD in Pacific/Auckland timezone so NZ billing & reminders
+ * fire on the exact local NZ business date rather than UTC.
+ */
+function nzTodayDateString(nowMs = Date.now()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Pacific/Auckland",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(nowMs));
+}
+
+/**
+ * Daily billing, 30-day trial expiry & grace-period automation (08:00 NZST).
+ * - Sends 30-day trial reminders at 7 days, 3 days, and 1 day remaining
+ * - Transitions expired trials without active Stripe subscription into `read_only` (7-day grace)
+ * - Escalates unpaid `read_only` workspaces past grace period into `suspended` hard-block
+ * - Generates monthly invoices for manual-billing workspaces whose nextInvoiceDate <= today
  * - Marks open invoices past dueDate as overdue & increments workspace overdueDays
- * - Sends reminder emails on overdue Days 3, 7, and 14
- * - Transitions stores exceeding graceDays into `read_only` soft-lock
  */
 export const dailyBillingAutomation = onSchedule(
   {
@@ -226,7 +240,8 @@ export const dailyBillingAutomation = onSchedule(
   },
   async () => {
     const db = getFirestore();
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const now = Date.now();
+    const todayStr = nzTodayDateString(now);
     const currentPeriod = todayStr.slice(0, 7);
 
     const cfgSnap = await db.collection("platform").doc("config").get();
@@ -243,7 +258,9 @@ export const dailyBillingAutomation = onSchedule(
       if (
         status === "pending_payment" ||
         status === "archived" ||
-        status === "suspended"
+        status === "suspended" ||
+        status === "paused" ||
+        status === "complimentary"
       ) {
         continue;
       }
@@ -252,21 +269,81 @@ export const dailyBillingAutomation = onSchedule(
       const managedAi = (ws.managedAi ?? {}) as Record<string, unknown>;
       const prefs = (ws.notificationPrefs ?? {}) as Record<string, unknown>;
       const billingEmail = String(billing.billingEmail || ws.ownerEmail || "");
+      const billingProvider = String(billing.billingProvider || "manual");
       const nextInvoiceDate = String(billing.nextInvoiceDate || "");
+      const graceDays = Number(billing.graceDays ?? platformConfig.defaultGraceDays ?? 7);
 
-      // 1. Issue due monthly invoice
-      if (nextInvoiceDate && nextInvoiceDate <= todayStr) {
-        const baseCents = Number(billing.monthlyBaseCents ?? 2900);
+      // 0. Handle 30-day free trial countdown & automatic expiry enforcement
+      if (status === "trial") {
+        const trialEndsAt = Number(billing.trialEndsAt ?? 0);
+        if (trialEndsAt > 0) {
+          const daysRemaining = Math.ceil((trialEndsAt - now) / (1000 * 60 * 60 * 24));
+          if (daysRemaining <= 0) {
+            if (billingProvider === "stripe" && billing.stripeSubscriptionId) {
+              // Stripe subscription handles automatic renewal via webhook
+              continue;
+            }
+            await wsDoc.ref.update({
+              lifecycleStatus: "read_only",
+              "billing.overdueDays": 1,
+              updatedAt: now,
+            });
+            if (billingEmail && prefs.billingEmails !== false) {
+              await dispatchResendEmail({
+                workspaceId: wsDoc.id,
+                workspaceName: String(ws.name ?? "Business"),
+                to: [billingEmail],
+                subject: `Your 30-day free trial has ended — ${String(ws.name ?? "Store")}`,
+                template: "trial_reminder",
+                data: {
+                  workspaceName: String(ws.name ?? "Business"),
+                  daysRemaining: 0,
+                  planName: String(billing.planName || "Small Shop"),
+                  monthlyBaseCents: Number(billing.monthlyBaseCents ?? 3300),
+                },
+              });
+            }
+            continue;
+          }
+
+          if (
+            billingEmail &&
+            prefs.billingEmails !== false &&
+            [7, 3, 1].includes(daysRemaining)
+          ) {
+            await dispatchResendEmail({
+              workspaceId: wsDoc.id,
+              workspaceName: String(ws.name ?? "Business"),
+              to: [billingEmail],
+              subject: `${daysRemaining} day(s) left in your 30-day free trial — ${String(ws.name ?? "Store")}`,
+              template: "trial_reminder",
+              data: {
+                workspaceName: String(ws.name ?? "Business"),
+                daysRemaining,
+                planName: String(billing.planName || "Small Shop"),
+                monthlyBaseCents: Number(billing.monthlyBaseCents ?? 3300),
+              },
+            });
+          }
+        }
+        continue;
+      }
+
+      // 1. Issue due monthly invoice (only for manual-billing workspaces; Stripe issues its own)
+      if (
+        billingProvider !== "stripe" &&
+        nextInvoiceDate &&
+        nextInvoiceDate <= todayStr
+      ) {
+        const baseCents = Number(billing.monthlyBaseCents ?? 3300);
         const aiCents = managedAi.enabled ? Number(managedAi.extraMonthlyFeeCents ?? 0) : 0;
         const totalCents = baseCents + aiCents;
         const gstCents = Math.round((totalCents * 15) / 115);
         const subtotalCents = totalCents - gstCents;
-        const dueDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .slice(0, 10);
-        const nextMonth = new Date();
+        const dueDate = nzTodayDateString(now + 7 * 24 * 60 * 60 * 1000);
+        const nextMonth = new Date(now);
         nextMonth.setMonth(nextMonth.getMonth() + 1);
-        const nextCycleDate = nextMonth.toISOString().slice(0, 10);
+        const nextCycleDate = nzTodayDateString(nextMonth.getTime());
 
         const invoice = {
           id: crypto.randomUUID(),
@@ -299,15 +376,15 @@ export const dailyBillingAutomation = onSchedule(
           gstCents,
           totalCents,
           status: "open",
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
+          source: "manual",
+          createdAt: now,
+          updatedAt: now,
         };
 
         await wsDoc.ref.collection("invoices").doc(invoice.id).set(invoice);
         await wsDoc.ref.update({
-          lifecycleStatus: status === "trial" ? "active" : status,
           "billing.nextInvoiceDate": nextCycleDate,
-          updatedAt: Date.now(),
+          updatedAt: now,
         });
 
         if (billingEmail && prefs.billingEmails !== false) {
@@ -322,16 +399,18 @@ export const dailyBillingAutomation = onSchedule(
         }
       }
 
-      // 2. Check open/overdue invoices & grace period enforcement
+      // 2. Check open/overdue invoices & grace period escalation (past_due -> read_only -> suspended)
       const openSnap = await wsDoc.ref
         .collection("invoices")
         .where("status", "in", ["open", "overdue"])
         .get();
 
-      let maxOverdueDays = 0;
+      let maxOverdueDays = Number(billing.overdueDays ?? 0);
+      let foundOverdueInvoice = false;
       for (const invDoc of openSnap.docs) {
         const inv = invDoc.data() as { dueDate?: string; status?: string };
         if (inv.dueDate && inv.dueDate < todayStr) {
+          foundOverdueInvoice = true;
           const days = Math.max(
             1,
             Math.floor(
@@ -341,18 +420,35 @@ export const dailyBillingAutomation = onSchedule(
           );
           if (days > maxOverdueDays) maxOverdueDays = days;
           if (inv.status !== "overdue") {
-            await invDoc.ref.update({ status: "overdue", updatedAt: Date.now() });
+            await invDoc.ref.update({ status: "overdue", updatedAt: now });
           }
         }
       }
 
-      if (maxOverdueDays > 0) {
-        const graceDays = Number(billing.graceDays ?? 7);
-        const nextStatus = maxOverdueDays > graceDays ? "read_only" : "past_due";
+      // Increment overdueDays for workspaces already in read_only grace after trial expiry
+      if (!foundOverdueInvoice && status === "read_only" && maxOverdueDays > 0) {
+        maxOverdueDays += 1;
+      }
+
+      if (maxOverdueDays > 0 && (foundOverdueInvoice || status === "read_only" || status === "past_due")) {
+        let nextStatus: string = "past_due";
+        if (maxOverdueDays > graceDays * 2) {
+          nextStatus = "suspended";
+        } else if (maxOverdueDays > graceDays || status === "read_only") {
+          nextStatus = "read_only";
+        }
+
         await wsDoc.ref.update({
           lifecycleStatus: nextStatus,
           "billing.overdueDays": maxOverdueDays,
-          updatedAt: Date.now(),
+          ...(nextStatus === "suspended"
+            ? {
+                blockReason: "Unpaid subscription past grace period",
+                blockClientMessage:
+                  "Your account was paused after the grace period ended. Activate your subscription online to unlock immediately—all your records remain safe.",
+              }
+            : {}),
+          updatedAt: now,
         });
 
         if (
@@ -364,17 +460,94 @@ export const dailyBillingAutomation = onSchedule(
             workspaceId: wsDoc.id,
             workspaceName: String(ws.name ?? "Business"),
             to: [billingEmail],
-            subject: `Action Required: Invoice ${maxOverdueDays} days overdue — ${String(ws.name ?? "Store")}`,
+            subject: `Action Required: Account ${maxOverdueDays} days overdue — ${String(ws.name ?? "Store")}`,
             template: "overdue_warning",
             data: {
               message:
-                nextStatus === "read_only"
-                  ? `Your account is ${maxOverdueDays} days overdue and has entered temporary Read-Only mode. All data is safe; settle your open invoice to restore full editing.`
-                  : `Your monthly invoice is ${maxOverdueDays} days overdue. Please pay within ${Math.max(0, graceDays - maxOverdueDays)} day(s) to avoid Read-Only mode.`,
+                nextStatus === "suspended"
+                  ? `Your account is ${maxOverdueDays} days overdue and has been paused. Activate your plan online to unlock instantly.`
+                  : nextStatus === "read_only"
+                    ? `Your account is ${maxOverdueDays} days overdue and has entered temporary Read-Only mode. All data is safe; settle your balance to restore full editing.`
+                    : `Your monthly balance is ${maxOverdueDays} days overdue. Please pay within ${Math.max(0, graceDays - maxOverdueDays)} day(s) to avoid Read-Only mode.`,
+              payUrl: "https://expenses-tracker-fec08.web.app/#/settings/billing",
             },
           });
         }
       }
+    }
+  },
+);
+
+/**
+ * Daily 20:00 NZST Owner Summary & Low-Stock Digest email for active business stores
+ * that have opted into `notificationPrefs.lowStockDigest`.
+ */
+export const dailyLowStockAndOwnerDigest = onSchedule(
+  {
+    schedule: "0 20 * * *",
+    timeZone: "Pacific/Auckland",
+    region: "australia-southeast1",
+    secrets: [RESEND_API_KEY],
+  },
+  async () => {
+    const db = getFirestore();
+    const todayStr = nzTodayDateString();
+    const wsSnap = await db
+      .collection("workspaces")
+      .where("mode", "==", "business")
+      .where("lifecycleStatus", "in", ["active", "trial", "complimentary"])
+      .get();
+
+    for (const wsDoc of wsSnap.docs) {
+      const ws = wsDoc.data() as Record<string, unknown>;
+      const prefs = (ws.notificationPrefs ?? {}) as Record<string, unknown>;
+      const features = (ws.featureFlags ?? {}) as Record<string, unknown>;
+      if (prefs.lowStockDigest === false && !features.dailyOwnerDigest) continue;
+
+      const recipients = [
+        String(ws.ownerEmail || ""),
+        ...(Array.isArray(prefs.alertEmails) ? prefs.alertEmails.map(String) : []),
+      ].filter(Boolean);
+      if (!recipients.length) continue;
+
+      const [salesSnap, expensesSnap, productsSnap] = await Promise.all([
+        wsDoc.ref.collection("sales").where("date", "==", todayStr).get(),
+        wsDoc.ref.collection("expenses").where("date", "==", todayStr).get(),
+        wsDoc.ref.collection("products").where("trackStock", "==", true).get(),
+      ]);
+
+      const todaySalesCents = salesSnap.docs.reduce(
+        (sum, d) => sum + Number(d.data().amount ?? 0),
+        0,
+      );
+      const todayExpensesCents = expensesSnap.docs.reduce(
+        (sum, d) => sum + Number(d.data().amount ?? 0),
+        0,
+      );
+      const lowStockItems = productsSnap.docs
+        .map((d) => d.data() as { title?: string; stockQuantity?: number; reorderLevel?: number; unit?: string })
+        .filter((p) => Number(p.stockQuantity ?? 0) <= Number(p.reorderLevel ?? 0))
+        .slice(0, 15)
+        .map((p) => `${p.title || "Item"} — ${p.stockQuantity ?? 0} ${p.unit || "each"} left (reorder at ${p.reorderLevel ?? 0})`);
+
+      // Only send if there was sales/expense activity or low stock alerts
+      if (!salesSnap.size && !expensesSnap.size && !lowStockItems.length) continue;
+
+      await dispatchResendEmail({
+        workspaceId: wsDoc.id,
+        workspaceName: String(ws.name ?? "Store"),
+        to: [...new Set(recipients)],
+        subject: `Daily Summary (${todayStr}) — ${String(ws.name ?? "Store")}`,
+        template: "daily_digest",
+        data: {
+          workspaceName: String(ws.name ?? "Store"),
+          date: todayStr,
+          todaySalesCents,
+          todayExpensesCents,
+          saleCount: salesSnap.size,
+          lowStockItems,
+        },
+      });
     }
   },
 );

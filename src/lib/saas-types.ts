@@ -1,5 +1,9 @@
-import type { AppMode, BusinessType } from "@/lib/types";
+import type { AppMode, BusinessSize, BusinessType } from "@/lib/types";
 import type { RegionCode } from "@/lib/regions";
+
+export const TRIAL_TERMS_VERSION = "2026-11-v1";
+export const DEFAULT_TRIAL_DAYS = 30;
+export const DEFAULT_GRACE_DAYS = 7;
 
 export type PlatformRole = "user" | "platform_owner";
 
@@ -16,12 +20,76 @@ export type WorkspaceLifecycleStatus =
   | "active"
   | "past_due"
   | "read_only"
+  | "paused"
+  | "complimentary"
   | "suspended"
   | "archived";
+
+export type BillingProvider = "stripe" | "manual" | "complimentary";
+export type BillingInterval = "month" | "year";
 
 export type BusinessModePolicy = "open" | "require_payment" | "disabled";
 
 export type InvoiceStatus = "open" | "paid" | "overdue" | "void";
+
+export interface WorkspaceFeatureFlags {
+  quickPos: boolean;
+  customerInvoicing: boolean;
+  inventoryTracking: boolean;
+  staffPinMode: boolean;
+  receiptOcr: boolean;
+  dailyOwnerDigest: boolean;
+}
+
+export const DEFAULT_WORKSPACE_FEATURES: WorkspaceFeatureFlags = {
+  quickPos: true,
+  customerInvoicing: true,
+  inventoryTracking: true,
+  staffPinMode: false,
+  receiptOcr: true,
+  dailyOwnerDigest: false,
+};
+
+export interface BusinessSizeOption {
+  id: BusinessSize;
+  planId: string;
+  labelKey: string;
+  teamRangeKey: string;
+  descKey: string;
+  recommended?: boolean;
+}
+
+export const BUSINESS_SIZE_OPTIONS: readonly BusinessSizeOption[] = [
+  {
+    id: "solo",
+    planId: "solo",
+    labelKey: "business.sizes.solo.label",
+    teamRangeKey: "business.sizes.solo.team",
+    descKey: "business.sizes.solo.desc",
+  },
+  {
+    id: "small",
+    planId: "small-shop",
+    labelKey: "business.sizes.small.label",
+    teamRangeKey: "business.sizes.small.team",
+    descKey: "business.sizes.small.desc",
+    recommended: true,
+  },
+  {
+    id: "medium",
+    planId: "growth-shop",
+    labelKey: "business.sizes.medium.label",
+    teamRangeKey: "business.sizes.medium.team",
+    descKey: "business.sizes.medium.desc",
+  },
+  {
+    id: "multi_site",
+    planId: "multi-site",
+    labelKey: "business.sizes.multi_site.label",
+    teamRangeKey: "business.sizes.multi_site.team",
+    descKey: "business.sizes.multi_site.desc",
+  },
+];
 
 export type StorePermission =
   | "read_ledger"
@@ -114,11 +182,17 @@ export interface BillingPlan {
   id: string;
   name: string;
   tagline: string;
-  monthlyPriceCents: number; // NZD ex-GST or inc-GST clearly labeled
+  businessSize?: BusinessSize;
+  monthlyPriceCents: number; // NZD incl. GST
+  annualPriceCents?: number; // NZD incl. GST (typically 10x monthly = 2 months free)
   gstIncluded: boolean;
   maxUsers: number;
   maxProducts: number;
+  includedAiRequests?: number;
   trialDays: number;
+  stripeMonthlyPriceId?: string;
+  stripeAnnualPriceId?: string;
+  defaultFeatures?: Partial<WorkspaceFeatureFlags>;
   features: string[];
   recommended?: boolean;
   enabled?: boolean;
@@ -127,13 +201,26 @@ export interface BillingPlan {
 export interface WorkspaceBilling {
   planId: string;
   planName: string;
+  billingProvider?: BillingProvider;
+  billingInterval?: BillingInterval;
   monthlyBaseCents: number;
+  annualBaseCents?: number;
   aiAddonCents: number;
   currency: string;
   billingEmail: string;
   billingCycleDay: number; // 1..28
   trialEndsAt?: number;
+  trialExtendedCount?: number;
+  trialTermsAcceptedAt?: number;
+  trialTermsVersion?: string;
   nextInvoiceDate: string; // YYYY-MM-DD
+  currentPeriodEnd?: number;
+  cancelAtPeriodEnd?: boolean;
+  stripeCustomerId?: string;
+  stripeSubscriptionId?: string;
+  stripePriceId?: string;
+  lastPaymentFailedAt?: number;
+  paymentFailureReason?: string;
   overdueDays: number;
   graceDays: number;
   lastPaidAt?: number;
@@ -194,9 +281,14 @@ export interface WorkspaceDocument {
   regionCode: RegionCode;
   baseCurrency: string;
   businessType?: BusinessType;
+  businessSize?: BusinessSize;
   ownerUid: string;
   ownerEmail: string;
   lifecycleStatus: WorkspaceLifecycleStatus;
+  blockReason?: string | null;
+  blockClientMessage?: string | null;
+  allowExportWhileBlocked?: boolean;
+  featureFlags?: Partial<WorkspaceFeatureFlags>;
   billing: WorkspaceBilling;
   managedAi: ManagedAiConfig;
   quotas: WorkspaceQuotas;
@@ -205,6 +297,15 @@ export interface WorkspaceDocument {
   supportBanner?: WorkspaceBanner | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface WorkspaceAdminNote {
+  workspaceId: string;
+  notes: string;
+  leadSource?: string;
+  onboardingChecklist?: string;
+  updatedAt: number;
+  updatedByUid?: string;
 }
 
 export interface WorkspaceMember {
@@ -252,6 +353,10 @@ export interface StoreInvoice {
   gstCents: number;
   totalCents: number;
   status: InvoiceStatus;
+  source?: "stripe" | "manual";
+  stripeInvoiceId?: string;
+  hostedInvoiceUrl?: string;
+  invoicePdfUrl?: string;
   paidAt?: number;
   paymentMethod?: "bank_transfer" | "cash" | "card" | "waived";
   paymentReference?: string;
@@ -286,7 +391,9 @@ export interface EmailLogEntry {
     | "store_alert"
     | "team_invite"
     | "payment_receipt"
-    | "support_ticket";
+    | "support_ticket"
+    | "trial_reminder"
+    | "daily_digest";
   status: "sent" | "failed" | "queued";
   providerId?: string;
   error?: string;
@@ -344,38 +451,114 @@ export interface UserProfileDocument {
 
 export const DEFAULT_PRICING_PLANS: readonly BillingPlan[] = [
   {
-    id: "small-shop",
-    name: "Small Shop",
-    tagline: "Built for sole traders, cafés, salons & local retail",
-    monthlyPriceCents: 2900, // NZD $29.00/mo
+    id: "solo",
+    name: "Solo",
+    tagline: "Sole traders, barbers, mobile trades, food trucks & market stalls",
+    businessSize: "solo",
+    monthlyPriceCents: 1900, // NZD $19.00/mo incl. GST
+    annualPriceCents: 19000, // NZD $190.00/yr (2 months free)
     gstIncluded: true,
-    maxUsers: 5,
-    maxProducts: 500,
-    trialDays: 14,
-    recommended: true,
+    maxUsers: 2,
+    maxProducts: 250,
+    includedAiRequests: 0,
+    trialDays: DEFAULT_TRIAL_DAYS,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: false,
+      receiptOcr: true,
+      dailyOwnerDigest: false,
+    },
     features: [
-      "Up to 5 team members with role permissions",
-      "Daily Sales, Cash-Up Till & NZ GST reports",
-      "Inventory & automatic stock ledger",
-      "Cloud sync across devices + offline support",
-      "Monthly email alerts & WhatsApp support",
+      "Up to 2 team members & 250 catalog items",
+      "Quick Sales, Cash-Up Till & NZ 15% GST reports",
+      "Cloud sync across devices + offline PWA support",
+      "30-day free trial · Cancel or export anytime",
     ],
   },
   {
-    id: "medium-business",
-    name: "Medium Business",
-    tagline: "Higher capacity for busy multi-staff stores & higher volume",
-    monthlyPriceCents: 5900, // NZD $59.00/mo
+    id: "small-shop",
+    name: "Small Shop",
+    tagline: "Cafés, bakeries, salons, retail boutiques & local dairies",
+    businessSize: "small",
+    monthlyPriceCents: 3300, // NZD $33.00/mo incl. GST
+    annualPriceCents: 33000, // NZD $330.00/yr (2 months free)
     gstIncluded: true,
-    maxUsers: 20,
-    maxProducts: 5000,
-    trialDays: 14,
+    maxUsers: 5,
+    maxProducts: 1000,
+    includedAiRequests: 300,
+    trialDays: DEFAULT_TRIAL_DAYS,
+    recommended: true,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: true,
+      receiptOcr: true,
+      dailyOwnerDigest: false,
+    },
     features: [
-      "Up to 20 team members & branch switching",
-      "High-volume monthly rollups & audit logs",
-      "Up to 5,000 tracked products & suppliers",
+      "Up to 5 team members with role permissions",
+      "Up to 1,000 products with automatic stock ledger",
+      "Managed AI Advisor included (300 requests/mo)",
+      "Daily Cash-Up Till, NZ GST & WhatsApp receipts",
       "Priority WhatsApp & email support",
-      "Custom onboarding & data migration help",
+    ],
+  },
+  {
+    id: "growth-shop",
+    name: "Growth Shop",
+    tagline: "Busy hospitality, larger retail, workshops & multi-staff teams",
+    businessSize: "medium",
+    monthlyPriceCents: 5900, // NZD $59.00/mo incl. GST
+    annualPriceCents: 59000, // NZD $590.00/yr (2 months free)
+    gstIncluded: true,
+    maxUsers: 15,
+    maxProducts: 3500,
+    includedAiRequests: 1000,
+    trialDays: DEFAULT_TRIAL_DAYS,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: true,
+      receiptOcr: true,
+      dailyOwnerDigest: true,
+    },
+    features: [
+      "Up to 15 team members & full audit logs",
+      "Up to 3,500 tracked products & CSV bulk import",
+      "Managed AI Advisor included (1,000 requests/mo)",
+      "Daily owner digest & automatic low-stock alerts",
+      "Priority WhatsApp & onboarding support",
+    ],
+  },
+  {
+    id: "multi-site",
+    name: "Multi-Site Pro",
+    tagline: "Multi-branch shops, franchises & high-volume local retail",
+    businessSize: "multi_site",
+    monthlyPriceCents: 9900, // NZD $99.00/mo incl. GST
+    annualPriceCents: 99000, // NZD $990.00/yr (2 months free)
+    gstIncluded: true,
+    maxUsers: 30,
+    maxProducts: 15000,
+    includedAiRequests: 2500,
+    trialDays: DEFAULT_TRIAL_DAYS,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: true,
+      receiptOcr: true,
+      dailyOwnerDigest: true,
+    },
+    features: [
+      "Up to 30 team members & multi-branch switching",
+      "Up to 15,000 products & high-volume monthly rollups",
+      "Managed AI Pro included (2,500 requests/mo)",
+      "Dedicated WhatsApp support & custom data migration",
     ],
   },
 ];
@@ -390,13 +573,72 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   bankAccountName: "Together Business NZ Ltd",
   bankAccountNumber: "06-0000-0000000-00",
   bankReferencePrefix: "TGB",
-  defaultTrialDays: 14,
-  defaultGraceDays: 7,
+  defaultTrialDays: DEFAULT_TRIAL_DAYS,
+  defaultGraceDays: DEFAULT_GRACE_DAYS,
   businessModePolicy: "open",
   globalAnnouncement: null,
   pricingPlans: [...DEFAULT_PRICING_PLANS],
   updatedAt: 0,
 };
+
+export function getPlanForBusinessSize(
+  size: BusinessSize | undefined,
+  plans: readonly BillingPlan[] = DEFAULT_PRICING_PLANS,
+): BillingPlan {
+  const activePlans = plans.filter((p) => p.enabled !== false);
+  const pool = activePlans.length ? activePlans : [...DEFAULT_PRICING_PLANS];
+  if (size) {
+    const bySize = pool.find((p) => p.businessSize === size);
+    if (bySize) return bySize;
+    const sizeOption = BUSINESS_SIZE_OPTIONS.find((opt) => opt.id === size);
+    if (sizeOption) {
+      const byId = pool.find((p) => p.id === sizeOption.planId);
+      if (byId) return byId;
+    }
+  }
+  return pool.find((p) => p.recommended) ?? pool[0];
+}
+
+export function getPlanAnnualPriceCents(plan: BillingPlan): number {
+  if (typeof plan.annualPriceCents === "number" && plan.annualPriceCents > 0) {
+    return plan.annualPriceCents;
+  }
+  return plan.monthlyPriceCents * 10; // 2 months free
+}
+
+export function getPlanEffectivePriceCents(
+  plan: BillingPlan,
+  interval: BillingInterval,
+): number {
+  return interval === "year" ? getPlanAnnualPriceCents(plan) : plan.monthlyPriceCents;
+}
+
+export function getTrialDaysRemaining(
+  trialEndsAt: number | undefined,
+  now = Date.now(),
+): number | null {
+  if (!trialEndsAt || !Number.isFinite(trialEndsAt)) return null;
+  const diffMs = trialEndsAt - now;
+  return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+}
+
+export function isTrialExpired(
+  ws: Pick<WorkspaceDocument, "lifecycleStatus" | "billing"> | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!ws || ws.lifecycleStatus !== "trial") return false;
+  if (!ws.billing.trialEndsAt) return false;
+  return now >= ws.billing.trialEndsAt;
+}
+
+export function resolveWorkspaceFeatures(
+  ws: Pick<WorkspaceDocument, "featureFlags"> | null | undefined,
+): WorkspaceFeatureFlags {
+  return {
+    ...DEFAULT_WORKSPACE_FEATURES,
+    ...(ws?.featureFlags ?? {}),
+  };
+}
 
 export function buildWhatsappSupportUrl(params: {
   phoneDigits: string;
@@ -433,6 +675,7 @@ export function isWorkspaceWriteBlocked(
   return (
     status === "pending_payment" ||
     status === "read_only" ||
+    status === "paused" ||
     status === "suspended" ||
     status === "archived"
   );

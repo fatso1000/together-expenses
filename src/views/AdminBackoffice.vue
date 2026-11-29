@@ -30,6 +30,17 @@
           </Button>
           <Button
             type="button"
+            severity="secondary"
+            variant="outlined"
+            size="small"
+            class="min-h-10 inline-flex items-center gap-1.5"
+            @click="newClientOpen = true"
+          >
+            <Plus :size="15" />
+            <span>{{ t("admin.createClientButton") }}</span>
+          </Button>
+          <Button
+            type="button"
             severity="primary"
             size="small"
             class="min-h-10 inline-flex items-center gap-1.5"
@@ -42,7 +53,7 @@
       </div>
 
       <!-- KPI Overview Strip -->
-      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div class="grid grid-cols-2 lg:grid-cols-6 gap-3">
         <Card class="card-compact">
           <template #content>
             <div class="grid gap-0.5">
@@ -66,6 +77,19 @@
         <Card class="card-compact">
           <template #content>
             <div class="grid gap-0.5">
+              <span class="text-xs text-muted">{{ t("admin.kpiTrials") }}</span>
+              <strong class="text-2xl font-bold font-heading tabular-nums text-text">
+                {{ activeTrialCount }}
+              </strong>
+              <span v-if="trialsEndingSoonCount" class="text-[11px] text-[var(--warning-colour)] tabular-nums">
+                {{ trialsEndingSoonCount }} {{ t("admin.endingSoonShort") }}
+              </span>
+            </div>
+          </template>
+        </Card>
+        <Card class="card-compact">
+          <template #content>
+            <div class="grid gap-0.5">
               <span class="text-xs text-muted">{{ t("admin.kpiOverdue") }}</span>
               <strong class="text-2xl font-bold font-heading tabular-nums text-[var(--warning-colour)]">
                 {{ overdueCount }}
@@ -80,10 +104,13 @@
               <strong class="text-2xl font-bold font-heading tabular-nums text-accent">
                 {{ money(estimatedMrrCents, "NZD") }}
               </strong>
+              <span class="text-[11px] text-muted tabular-nums">
+                ARR {{ money(estimatedMrrCents * 12, "NZD") }}
+              </span>
             </div>
           </template>
         </Card>
-        <Card class="card-compact col-span-2 lg:col-span-1">
+        <Card class="card-compact">
           <template #content>
             <div class="grid gap-0.5">
               <span class="text-xs text-muted">{{ t("admin.kpiManagedAi") }}</span>
@@ -99,6 +126,22 @@
       <Card v-if="activeTab === 'projects'">
         <template #content>
           <div class="space-y-4">
+            <!-- Smart Action Queue Filters -->
+            <div class="flex flex-wrap items-center gap-1.5">
+              <Button
+                v-for="q in queueOptions"
+                :key="q.value"
+                type="button"
+                size="small"
+                :severity="queueFilter === q.value ? 'primary' : 'secondary'"
+                :variant="queueFilter === q.value ? undefined : 'outlined'"
+                class="text-xs!"
+                @click="queueFilter = q.value"
+              >
+                {{ q.label }}
+              </Button>
+            </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <InputText
                 v-model="search"
@@ -130,27 +173,49 @@
               <Column :header="t('admin.colStore')">
                 <template #body="{ data }">
                   <div class="grid gap-0.5">
-                    <strong class="text-text">{{ data.name }}</strong>
+                    <div class="flex items-center gap-1.5">
+                      <strong class="text-text">{{ data.name }}</strong>
+                      <Tag
+                        v-if="data.businessSize"
+                        :value="t(`business.sizes.${data.businessSize}.label`)"
+                        severity="secondary"
+                        class="text-[9px]!"
+                      />
+                    </div>
                     <span class="text-[11px] text-muted">{{ data.ownerEmail }}</span>
                   </div>
                 </template>
               </Column>
               <Column :header="t('admin.colMode')">
                 <template #body="{ data }">
-                  <Tag
-                    :value="data.mode"
-                    :severity="data.mode === 'business' ? 'info' : 'secondary'"
-                    class="text-[10px]! uppercase"
-                  />
+                  <div class="flex flex-col gap-0.5">
+                    <Tag
+                      :value="data.mode"
+                      :severity="data.mode === 'business' ? 'info' : 'secondary'"
+                      class="text-[10px]! uppercase w-fit"
+                    />
+                    <span v-if="data.billing?.billingProvider === 'stripe'" class="text-[10px] text-accent font-semibold">
+                      Stripe
+                    </span>
+                  </div>
                 </template>
               </Column>
               <Column :header="t('billing.colStatus')">
                 <template #body="{ data }">
-                  <Tag
-                    :value="data.lifecycleStatus"
-                    :severity="statusSeverity(data.lifecycleStatus)"
-                    class="text-[10px]! uppercase"
-                  />
+                  <div class="grid gap-0.5">
+                    <Tag
+                      :value="data.lifecycleStatus"
+                      :severity="statusSeverity(data.lifecycleStatus)"
+                      class="text-[10px]! uppercase w-fit"
+                    />
+                    <span
+                      v-if="data.lifecycleStatus === 'trial' && trialLeftFor(data) !== null"
+                      class="text-[10px] tabular-nums"
+                      :class="(trialLeftFor(data) ?? 30) <= 7 ? 'text-[var(--warning-colour)] font-semibold' : 'text-muted'"
+                    >
+                      {{ trialLeftFor(data) }}d left
+                    </span>
+                  </div>
                 </template>
               </Column>
               <Column :header="t('admin.colFee')">
@@ -402,7 +467,7 @@
                     </div>
                   </div>
 
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div class="flex flex-col gap-1">
                       <label class="text-[11px] font-semibold uppercase tracking-wider text-muted">
                         {{ t("admin.planNameLabel") }}
@@ -414,6 +479,12 @@
                         {{ t("admin.monthlyBaseFee") }} (NZD)
                       </label>
                       <InputText v-model="plan.monthlyPriceText" inputmode="decimal" fluid />
+                    </div>
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        {{ t("admin.annualFeeLabel") }} (NZD)
+                      </label>
+                      <InputText v-model="plan.annualPriceText" inputmode="decimal" fluid />
                     </div>
                   </div>
 
@@ -435,6 +506,21 @@
                         {{ t("admin.planMaxProducts") }}
                       </label>
                       <InputText v-model="plan.maxProductsText" inputmode="numeric" fluid />
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-white/8">
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                        Stripe Monthly Price ID (optional)
+                      </label>
+                      <InputText v-model="plan.stripeMonthlyPriceId" placeholder="price_..." fluid />
+                    </div>
+                    <div class="flex flex-col gap-1">
+                      <label class="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                        Stripe Annual Price ID (optional)
+                      </label>
+                      <InputText v-model="plan.stripeAnnualPriceId" placeholder="price_..." fluid />
                     </div>
                   </div>
                 </div>
@@ -503,6 +589,11 @@
         :preselected-workspace="quickPayWorkspace"
         @recorded="workspace.loadBackofficeData()"
       />
+
+      <NewClientStoreDrawer
+        v-model="newClientOpen"
+        @created="workspace.loadBackofficeData()"
+      />
     </template>
   </div>
 </template>
@@ -510,7 +601,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, shallowRef } from "vue";
 import { useRouter } from "vue-router";
-import { BadgeDollarSign, Eye, Lock, RefreshCw, SlidersHorizontal, Unlock } from "lucide-vue-next";
+import { BadgeDollarSign, Eye, Lock, Plus, RefreshCw, SlidersHorizontal, Unlock } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import Column from "primevue/column";
@@ -523,11 +614,14 @@ import Tag from "primevue/tag";
 import ToggleSwitch from "primevue/toggleswitch";
 import StoreControlDrawer from "@/components/admin/StoreControlDrawer.vue";
 import QuickClientPaymentDrawer from "@/components/admin/QuickClientPaymentDrawer.vue";
+import NewClientStoreDrawer from "@/components/admin/NewClientStoreDrawer.vue";
 import { useWorkspace } from "@/stores/workspace";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { money, parseOptionalMoney } from "@/lib/finance";
 import {
   DEFAULT_PRICING_PLANS,
+  getPlanAnnualPriceCents,
+  getTrialDaysRemaining,
   isWorkspaceHardBlocked,
   type BillingPlan,
   type BusinessModePolicy,
@@ -545,10 +639,12 @@ const activeTab = shallowRef<"projects" | "emails" | "tickets" | "config">("proj
 const search = shallowRef("");
 const modeFilter = shallowRef<"all" | "business" | "personal">("all");
 const statusFilter = shallowRef<"all" | WorkspaceLifecycleStatus>("all");
+const queueFilter = shallowRef<"all" | "trials_ending" | "overdue" | "blocked" | "inactive" | "near_quota">("all");
 
 const controllingWorkspace = ref<WorkspaceDocument | null>(null);
 const quickPayOpen = shallowRef(false);
 const quickPayWorkspace = ref<WorkspaceDocument | null>(null);
+const newClientOpen = shallowRef(false);
 const savingConfig = shallowRef(false);
 const togglingWorkspaceId = shallowRef<string | null>(null);
 
@@ -556,10 +652,15 @@ interface PlanDraft {
   id: string;
   name: string;
   tagline: string;
+  businessSize?: BillingPlan["businessSize"];
   monthlyPriceText: string;
+  annualPriceText: string;
   trialDaysText: string;
   maxUsersText: string;
   maxProductsText: string;
+  includedAiRequests?: number;
+  stripeMonthlyPriceId: string;
+  stripeAnnualPriceId: string;
   enabled: boolean;
   gstIncluded: boolean;
   recommended?: boolean;
@@ -572,10 +673,15 @@ function toPlanDrafts(plans: readonly BillingPlan[]): PlanDraft[] {
     id: plan.id,
     name: plan.name,
     tagline: plan.tagline,
+    businessSize: plan.businessSize,
     monthlyPriceText: (plan.monthlyPriceCents / 100).toFixed(2),
+    annualPriceText: (getPlanAnnualPriceCents(plan) / 100).toFixed(2),
     trialDaysText: String(plan.trialDays),
     maxUsersText: String(plan.maxUsers),
     maxProductsText: String(plan.maxProducts),
+    includedAiRequests: plan.includedAiRequests,
+    stripeMonthlyPriceId: plan.stripeMonthlyPriceId ?? "",
+    stripeAnnualPriceId: plan.stripeAnnualPriceId ?? "",
     enabled: plan.enabled !== false,
     gstIncluded: plan.gstIncluded,
     recommended: plan.recommended,
@@ -585,7 +691,7 @@ function toPlanDrafts(plans: readonly BillingPlan[]): PlanDraft[] {
 
 const configDraft = reactive({
   businessModePolicy: (workspace.platformConfig.businessModePolicy ?? "open") as BusinessModePolicy,
-  defaultTrialDaysText: String(workspace.platformConfig.defaultTrialDays ?? 14),
+  defaultTrialDaysText: String(workspace.platformConfig.defaultTrialDays ?? 30),
   defaultGraceDaysText: String(workspace.platformConfig.defaultGraceDays ?? 7),
   supportWhatsappNumber: workspace.platformConfig.supportWhatsappNumber,
   supportEmail: workspace.platformConfig.supportEmail,
@@ -621,9 +727,37 @@ const statusFilterOptions = computed(() => [
   { value: "pending_payment" as const, label: t("billing.status.pending_payment") },
   { value: "trial" as const, label: t("billing.status.trial") },
   { value: "active" as const, label: t("billing.status.active") },
+  { value: "complimentary" as const, label: t("billing.status.complimentary") },
   { value: "past_due" as const, label: t("billing.status.past_due") },
   { value: "read_only" as const, label: t("billing.status.read_only") },
+  { value: "paused" as const, label: t("billing.status.paused") },
   { value: "suspended" as const, label: t("billing.status.suspended") },
+]);
+
+function trialLeftFor(ws: WorkspaceDocument): number | null {
+  if (ws.lifecycleStatus !== "trial") return null;
+  return getTrialDaysRemaining(ws.billing.trialEndsAt);
+}
+
+const activeTrialCount = computed(
+  () => workspace.allWorkspaces.filter((w) => w.lifecycleStatus === "trial").length,
+);
+
+const trialsEndingSoonCount = computed(
+  () =>
+    workspace.allWorkspaces.filter((w) => {
+      const rem = trialLeftFor(w);
+      return rem !== null && rem <= 7;
+    }).length,
+);
+
+const queueOptions = computed(() => [
+  { value: "all" as const, label: t("common.all") },
+  { value: "trials_ending" as const, label: `${t("admin.queues.trialsEnding")} (${trialsEndingSoonCount.value})` },
+  { value: "overdue" as const, label: t("admin.queues.overdue") },
+  { value: "blocked" as const, label: t("admin.queues.blocked") },
+  { value: "inactive" as const, label: t("admin.queues.inactive") },
+  { value: "near_quota" as const, label: t("admin.queues.nearQuota") },
 ]);
 
 const ticketStatusOptions = [
@@ -653,7 +787,13 @@ const managedAiCount = computed(
 
 const estimatedMrrCents = computed(() =>
   workspace.allWorkspaces
-    .filter((w) => w.mode === "business" && w.lifecycleStatus !== "archived")
+    .filter(
+      (w) =>
+        w.mode === "business" &&
+        w.lifecycleStatus !== "archived" &&
+        w.lifecycleStatus !== "complimentary" &&
+        w.lifecycleStatus !== "paused",
+    )
     .reduce(
       (sum, w) =>
         sum +
@@ -665,10 +805,25 @@ const estimatedMrrCents = computed(() =>
 
 const filteredWorkspaces = computed(() => {
   const q = search.value.trim().toLowerCase();
+  const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
   return workspace.allWorkspaces.filter((w) => {
     if (modeFilter.value !== "all" && w.mode !== modeFilter.value) return false;
     if (statusFilter.value !== "all" && w.lifecycleStatus !== statusFilter.value) {
       return false;
+    }
+    if (queueFilter.value === "trials_ending") {
+      const rem = trialLeftFor(w);
+      if (rem === null || rem > 7) return false;
+    } else if (queueFilter.value === "overdue") {
+      if (w.lifecycleStatus !== "past_due" && w.lifecycleStatus !== "read_only") return false;
+    } else if (queueFilter.value === "blocked") {
+      if (!isWorkspaceHardBlocked(w.lifecycleStatus) && w.lifecycleStatus !== "paused") return false;
+    } else if (queueFilter.value === "inactive") {
+      if ((w.stats?.lastActivityAt ?? 0) > fourteenDaysAgo) return false;
+    } else if (queueFilter.value === "near_quota") {
+      const userPct = (w.stats?.memberCount ?? 1) / Math.max(1, w.quotas?.maxUsers ?? 5);
+      const prodPct = (w.stats?.productCount ?? 0) / Math.max(1, w.quotas?.maxProducts ?? 1000);
+      if (userPct < 0.8 && prodPct < 0.8) return false;
     }
     if (!q) return true;
     return (
@@ -686,9 +841,9 @@ function isHardBlockedStatus(status: WorkspaceLifecycleStatus): boolean {
 function statusSeverity(
   status: WorkspaceLifecycleStatus,
 ): "success" | "info" | "warn" | "danger" | "secondary" {
-  if (status === "active") return "success";
+  if (status === "active" || status === "complimentary") return "success";
   if (status === "trial") return "info";
-  if (status === "past_due" || status === "pending_payment") return "warn";
+  if (status === "past_due" || status === "pending_payment" || status === "paused") return "warn";
   if (status === "read_only" || status === "suspended") return "danger";
   return "secondary";
 }
@@ -732,19 +887,34 @@ async function openStoreAsUser(ws: WorkspaceDocument) {
 async function saveGlobalConfig() {
   savingConfig.value = true;
   try {
-    const nextPlans: BillingPlan[] = planDrafts.value.map((draft) => ({
-      id: draft.id,
-      name: draft.name.trim() || draft.id,
-      tagline: draft.tagline,
-      monthlyPriceCents: parseOptionalMoney(draft.monthlyPriceText),
-      gstIncluded: draft.gstIncluded,
-      maxUsers: Math.max(1, Number.parseInt(draft.maxUsersText, 10) || 5),
-      maxProducts: Math.max(10, Number.parseInt(draft.maxProductsText, 10) || 500),
-      trialDays: Math.max(0, Number.parseInt(draft.trialDaysText, 10) || 0),
-      enabled: draft.enabled,
-      recommended: draft.recommended,
-      features: draft.features,
-    }));
+    const nextPlans: BillingPlan[] = planDrafts.value.map((draft) => {
+      const monthlyCents = parseOptionalMoney(draft.monthlyPriceText);
+      const annualCents = parseOptionalMoney(draft.annualPriceText) || monthlyCents * 10;
+      return {
+        id: draft.id,
+        name: draft.name.trim() || draft.id,
+        tagline: draft.tagline,
+        ...(draft.businessSize ? { businessSize: draft.businessSize } : {}),
+        monthlyPriceCents: monthlyCents,
+        annualPriceCents: annualCents,
+        gstIncluded: draft.gstIncluded,
+        maxUsers: Math.max(1, Number.parseInt(draft.maxUsersText, 10) || 5),
+        maxProducts: Math.max(10, Number.parseInt(draft.maxProductsText, 10) || 500),
+        ...(draft.includedAiRequests !== undefined
+          ? { includedAiRequests: draft.includedAiRequests }
+          : {}),
+        trialDays: Math.max(0, Number.parseInt(draft.trialDaysText, 10) || 30),
+        ...(draft.stripeMonthlyPriceId.trim()
+          ? { stripeMonthlyPriceId: draft.stripeMonthlyPriceId.trim() }
+          : {}),
+        ...(draft.stripeAnnualPriceId.trim()
+          ? { stripeAnnualPriceId: draft.stripeAnnualPriceId.trim() }
+          : {}),
+        enabled: draft.enabled,
+        recommended: draft.recommended,
+        features: draft.features,
+      };
+    });
 
     await workspace.updateGlobalPlatformConfig({
       ...workspace.platformConfig,

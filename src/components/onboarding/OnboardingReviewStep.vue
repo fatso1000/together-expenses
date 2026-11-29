@@ -44,6 +44,12 @@
                 <strong class="text-text">New Zealand (NZD)</strong>
               </div>
               <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("business.sizes.heading") }}:</span>
+                <strong class="text-text">
+                  {{ t(`business.sizes.${setup.businessForm.businessSize}.label`) }}
+                </strong>
+              </div>
+              <div class="flex justify-between gap-2">
                 <span class="text-muted">NZ GST:</span>
                 <strong class="text-accent">
                   {{ setup.businessForm.gstRegistered ? "15% Registered" : "Not Registered" }}
@@ -333,8 +339,43 @@
       </template>
     </Card>
 
-    <!-- Storage & Cloud Sync Choice -->
-    <div class="space-y-3">
+    <!-- Storage & Cloud Sync Choice (Personal Mode Only — Business always provisions as Cloud Workspace) -->
+    <Card
+      v-if="setup.selectedMode.value === 'business'"
+      class="card-inner border-[var(--success-border)]!"
+    >
+      <template #content>
+        <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="space-y-1">
+            <strong class="block text-sm font-bold text-text flex items-center gap-2">
+              <Cloud :size="16" class="text-accent" />
+              <span>{{ t("billing.businessCloudReadyTitle") }}</span>
+            </strong>
+            <p class="m-0 text-muted leading-relaxed">
+              {{
+                t("billing.businessCloudReadySubtitle", {
+                  plan: selectedBusinessPlan.name,
+                  days: selectedBusinessPlan.trialDays,
+                  price: money(selectedBusinessPriceCents, "NZD"),
+                  cycle: setup.businessForm.billingInterval === "year" ? t("billing.perYear") : t("billing.perMonth"),
+                })
+              }}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="link"
+            size="small"
+            class="p-0! h-auto! text-xs"
+            @click="setup.goToStep('business_billing')"
+          >
+            {{ t("onboarding.reviewEdit") }}
+          </Button>
+        </div>
+      </template>
+    </Card>
+
+    <div v-else class="space-y-3">
       <h3 class="text-sm font-bold text-text m-0">
         {{ t("onboarding.reviewStorageTitle") }}
       </h3>
@@ -405,7 +446,7 @@
 </template>
 
 <script setup lang="ts">
-import { shallowRef } from "vue";
+import { computed, shallowRef } from "vue";
 import {
   CalendarClock,
   CheckCircle2,
@@ -422,6 +463,12 @@ import Card from "primevue/card";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import { useExpenses, friendlyError } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
+import {
+  DEFAULT_PRICING_PLANS,
+  getPlanEffectivePriceCents,
+} from "@/lib/saas-types";
+import { money } from "@/lib/finance";
 import { checkOllamaStatus, type OllamaStatus } from "@/lib/ollama";
 import { useI18n } from "@/lib/i18n";
 import type { OnboardingSetupContext } from "@/composables/useOnboardingSetup";
@@ -431,7 +478,24 @@ const props = defineProps<{
 }>();
 
 const store = useExpenses();
+const workspace = useWorkspace();
 const { t } = useI18n();
+
+const selectedBusinessPlan = computed(() => {
+  const pool = workspace.enabledPricingPlans.length
+    ? workspace.enabledPricingPlans
+    : [...DEFAULT_PRICING_PLANS];
+  return (
+    pool.find((p) => p.id === props.setup.businessForm.billingPlanId) ?? pool[0]
+  );
+});
+
+const selectedBusinessPriceCents = computed(() =>
+  getPlanEffectivePriceCents(
+    selectedBusinessPlan.value,
+    props.setup.businessForm.billingInterval,
+  ),
+);
 
 const ollamaTesting = shallowRef(false);
 const ollamaStatus = shallowRef<OllamaStatus | null>(null);

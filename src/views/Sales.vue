@@ -201,6 +201,24 @@
                 <CheckCircle2 :size="14" />
                 <span>{{ t("business.sales.markPaid") }}</span>
               </Button>
+              <a
+                :href="whatsappReceiptUrl(sale)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="no-underline"
+              >
+                <Button
+                  type="button"
+                  variant="text"
+                  severity="secondary"
+                  size="small"
+                  rounded
+                  :aria-label="t('business.sales.shareReceipt')"
+                  :title="t('business.sales.shareReceipt')"
+                >
+                  <Share2 :size="15" />
+                </Button>
+              </a>
               <Button
                 type="button"
                 variant="text"
@@ -285,6 +303,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Share2,
   Trash2,
 } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -296,6 +315,7 @@ import Tag from "primevue/tag";
 import { useExpenses } from "@/stores/expenses";
 import { money } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
+import type { SaleEntry } from "@/lib/types";
 
 const store = useExpenses();
 const { t } = useI18n();
@@ -336,4 +356,22 @@ const filteredSales = computed(() => {
   }
   return list;
 });
+
+function whatsappReceiptUrl(sale: SaleEntry): string {
+  const shopName = store.profile.name || "Shop Receipt";
+  const lines = [
+    `${shopName} — Tax Receipt`,
+    `Date: ${sale.date}`,
+    sale.customerName ? `Customer: ${sale.customerName}` : "",
+    ...(sale.items?.length
+      ? sale.items.map(
+          (item) => `• ${item.title} x${item.quantity} — ${money(Math.round(item.unitPrice * item.quantity), "NZD")}`,
+        )
+      : [`• ${sale.category}`]),
+    `Total: ${money(sale.amount, "NZD")} (${sale.status === "paid" ? "PAID" : "DUE"})`,
+    sale.gstAmount ? `Includes 15% NZ GST: ${money(sale.gstAmount, "NZD")}` : "",
+    "Thank you for supporting local!",
+  ].filter(Boolean);
+  return `https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`;
+}
 </script>

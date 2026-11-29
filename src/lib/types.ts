@@ -58,6 +58,7 @@ export interface CategoryDefinition {
 
 export type AppMode = "personal" | "business";
 export type BusinessType = "cafe" | "retail" | "services" | "trades" | "custom";
+export type BusinessSize = "solo" | "small" | "medium" | "multi_site";
 export type Currency = "NZD" | "USD";
 export type CurrencyCode = Currency | (string & {});
 export type AccountId = "global" | "nz" | (string & {});
@@ -71,6 +72,7 @@ export interface WorkspaceProfile {
   baseCurrency: CurrencyCode;
   displayCurrency?: CurrencyCode;
   businessType?: BusinessType;
+  businessSize?: BusinessSize;
   gstRegistered?: boolean;
   gstRatePercent?: number;
   gstInclusive?: boolean;

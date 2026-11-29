@@ -2,6 +2,8 @@ node_modules/
 dist/
 .env.local
 .env.*.local
+functions/.env
+functions/.env.*
 service-account.json
 *firebase-adminsdk*.json
 functions/lib/

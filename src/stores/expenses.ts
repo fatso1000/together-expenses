@@ -928,15 +928,28 @@ export const useExpenses = defineStore("expenses", () => {
       try {
         await workspace.createNewWorkspaceFromData({
           initialData: data.value,
+          businessSize: payload.businessSize ?? data.value.profile?.businessSize,
           planId: payload.billingPlanId,
+          billingInterval: payload.billingInterval,
           billingEmail: payload.billingEmail,
+          trialTermsAccepted: payload.trialTermsAccepted,
         });
-      } catch {
-        // Keep local setup intact even if cloud provisioning fails offline
+      } catch (reason) {
+        if (targetMode === "business") {
+          const errMsg = friendlyError(reason);
+          if (
+            errMsg.includes("30-day free trial terms") ||
+            errMsg.includes("invite-only") ||
+            errMsg.includes("Verify your email")
+          ) {
+            throw reason;
+          }
+        }
+        // Keep local setup intact if cloud provisioning is temporarily unreachable offline
       }
     }
 
-    if (payload.enableCloudSync) {
+    if (payload.enableCloudSync && targetMode !== "business") {
       await connectDatabase();
       return {
         syncEnabled: true,
@@ -950,6 +963,14 @@ export const useExpenses = defineStore("expenses", () => {
       syncEnabled: false,
       syncKey: "",
     };
+  }
+  async function launchBusinessSandboxDemo(shopName = "Kauri Corner Café") {
+    await change((current) => {
+      const demo = createNzBusinessDemoData(shopName);
+      Object.assign(current, demo);
+    });
+    closeOnboarding();
+    message.value = t("onboarding.demoLaunchedToast");
   }
   async function restore(source: string) {
     const backup = parseBackup(source);
@@ -1040,9 +1061,45 @@ export const useExpenses = defineStore("expenses", () => {
           ...new Set([...existing.aliases, existing.title, ...product.aliases]),
         ];
         Object.assign(existing, product, { aliases });
-      } else
+      } else {
+        if (!workspace.canAddProduct(current.products.length)) {
+          const max = workspace.activeWorkspace?.quotas?.maxProducts ?? 1000;
+          throw new Error(
+            `Catalog limit reached (${max} items on your current plan). Upgrade in Settings → Billing to add more products.`,
+          );
+        }
         current.products.push({ ...product, id: productId(product.title) });
+      }
     });
+  }
+  async function bulkImportProducts(items: Array<Omit<Product, "id" | "aliases">>): Promise<number> {
+    let added = 0;
+    await change((current) => {
+      const existingIds = new Set(current.products.map((p) => p.id));
+      const existingTitles = new Set(current.products.map((p) => p.title.trim().toLowerCase()));
+      for (const item of items) {
+        const title = item.title.trim();
+        if (!title) continue;
+        const id = productId(title);
+        if (existingIds.has(id) || existingTitles.has(title.toLowerCase())) continue;
+        if (!workspace.canAddProduct(current.products.length)) {
+          break;
+        }
+        existingIds.add(id);
+        existingTitles.add(title.toLowerCase());
+        current.products.push({
+          ...item,
+          id,
+          title,
+          aliases: [],
+        });
+        added += 1;
+      }
+    });
+    if (added > 0) {
+      message.value = `Imported ${added} product(s)`;
+    }
+    return added;
   }
   async function removeProduct(id: string) {
     await change((current) => {
@@ -1762,6 +1819,7 @@ export const useExpenses = defineStore("expenses", () => {
     rates,
     products,
     saveProduct,
+    bulkImportProducts,
     removeProduct,
     mergeProducts,
     saveCategory,
@@ -1779,6 +1837,7 @@ export const useExpenses = defineStore("expenses", () => {
     closeOnboarding,
     skipOnboarding,
     completeOnboardingSetup,
+    launchBusinessSandboxDemo,
     month,
     currency,
     editor,

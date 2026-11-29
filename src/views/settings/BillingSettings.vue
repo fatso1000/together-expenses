@@ -1,5 +1,13 @@
 <template>
   <div class="space-y-5">
+    <!-- Stripe Checkout Return Feedback -->
+    <Message v-if="checkoutFeedback === 'success'" severity="success" :closable="false">
+      {{ t("billing.checkoutSuccessToast") }}
+    </Message>
+    <Message v-else-if="checkoutFeedback === 'cancelled'" severity="info" :closable="false">
+      {{ t("billing.checkoutCancelledToast") }}
+    </Message>
+
     <!-- Overdue / Lifecycle Status Warning Banner -->
     <Message
       v-if="statusBanner"
@@ -12,6 +20,15 @@
           <span class="text-xs opacity-90">{{ statusBanner.detail }}</span>
         </div>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            size="small"
+            severity="primary"
+            :disabled="stripeBusy"
+            @click="payWithStripe()"
+          >
+            {{ t("billing.payOnlineStripe") }}
+          </Button>
           <a
             v-if="whatsappUrl"
             :href="whatsappUrl"
@@ -24,22 +41,49 @@
               <span>{{ t("support.chatOnWhatsapp") }}</span>
             </Button>
           </a>
-          <Button
-            type="button"
-            size="small"
-            severity="primary"
-            @click="supportOpen = true"
-          >
-            {{ t("billing.reportPayment") }}
-          </Button>
         </div>
       </div>
     </Message>
 
-    <!-- Current Plan & Monthly Cost Breakdown -->
+    <!-- 30-Day Free Trial Progress Card -->
+    <Card v-if="lifecycleStatus === 'trial' && workspace.trialDaysRemaining !== null" class="border-[var(--accent)]/40!">
+      <template #content>
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong class="block text-sm font-bold text-text">
+                {{ t("billing.trialProgressTitle", { days: workspace.trialDaysRemaining }) }}
+              </strong>
+              <span class="text-xs text-muted">
+                {{
+                  t("billing.trialProgressSubtitle", {
+                    endDate: trialEndDateLabel,
+                    price: money(monthlyTotalCents, "NZD"),
+                  })
+                }}
+              </span>
+            </div>
+            <Button
+              type="button"
+              severity="primary"
+              size="small"
+              class="min-h-10 inline-flex items-center gap-1.5"
+              :disabled="stripeBusy"
+              @click="payWithStripe()"
+            >
+              <CreditCard :size="15" />
+              <span>{{ t("billing.activatePlanCta") }}</span>
+            </Button>
+          </div>
+          <ProgressBar :value="trialProgressPercent" :showValue="false" class="h-2!" />
+        </div>
+      </template>
+    </Card>
+
+    <!-- Current Plan, Online Stripe Subscription & Quotas -->
     <Card>
       <template #content>
-        <div class="space-y-4">
+        <div class="space-y-5">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="flex items-start gap-3">
               <div class="w-10 h-10 rounded-xl bg-[var(--success-bg)] text-accent flex items-center justify-center shrink-0">
@@ -55,11 +99,19 @@
               </div>
             </div>
 
-            <Tag
-              :value="lifecycleLabel"
-              :severity="lifecycleSeverity"
-              class="text-xs! uppercase"
-            />
+            <div class="flex items-center gap-2">
+              <Tag
+                v-if="workspace.activeWorkspace?.businessSize"
+                :value="t(`business.sizes.${workspace.activeWorkspace.businessSize}.label`)"
+                severity="secondary"
+                class="text-xs!"
+              />
+              <Tag
+                :value="lifecycleLabel"
+                :severity="lifecycleSeverity"
+                class="text-xs! uppercase"
+              />
+            </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -104,7 +156,9 @@
                     {{
                       billingSummary.overdueDays > 0
                         ? t("billing.daysOverdue", { days: billingSummary.overdueDays })
-                        : t("billing.noDelayedPayments")
+                        : billingSummary.billingProvider === "stripe"
+                          ? t("billing.autoRenewStripe")
+                          : t("billing.noDelayedPayments")
                     }}
                   </span>
                 </div>
@@ -112,7 +166,99 @@
             </Card>
           </div>
 
-          <!-- Bank Transfer Payment Instructions -->
+          <!-- Usage & Plan Limits -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-3 space-y-1.5 text-xs">
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("admin.planMaxUsers") }}</span>
+                <strong class="tabular-nums text-text">{{ workspace.members.length }} / {{ maxUsers }}</strong>
+              </div>
+              <ProgressBar :value="memberUsagePct" :showValue="false" class="h-1.5!" />
+            </div>
+
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-3 space-y-1.5 text-xs">
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("admin.planMaxProducts") }}</span>
+                <strong class="tabular-nums text-text">{{ store.products.length }} / {{ maxProducts.toLocaleString() }}</strong>
+              </div>
+              <ProgressBar :value="productUsagePct" :showValue="false" class="h-1.5!" />
+            </div>
+
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-3 space-y-1.5 text-xs">
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("billing.aiUsageMonth") }}</span>
+                <strong class="tabular-nums text-text">
+                  {{ workspace.currentMonthAiUsage?.requests ?? 0 }} / {{ maxAiRequests }}
+                </strong>
+              </div>
+              <ProgressBar :value="aiUsagePct" :showValue="false" class="h-1.5!" />
+            </div>
+          </div>
+
+          <!-- Online Subscription via Stripe -->
+          <div class="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)]/25 p-4 space-y-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="space-y-0.5">
+                <strong class="block text-sm font-bold text-text">
+                  {{ t("billing.onlineSubscriptionTitle") }}
+                </strong>
+                <span class="block text-xs text-muted">
+                  {{ t("billing.onlineSubscriptionSubtitle") }}
+                </span>
+              </div>
+              <SelectButton
+                v-model="selectedInterval"
+                :options="intervalOptions"
+                optionLabel="label"
+                optionValue="value"
+                :allowEmpty="false"
+                size="small"
+              />
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end">
+              <div class="md:col-span-2 flex flex-col gap-1">
+                <label for="billing-plan-select" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  {{ t("admin.businessPlanLabel") }}
+                </label>
+                <Select
+                  v-model="selectedPlanId"
+                  inputId="billing-plan-select"
+                  :options="planSelectOptions"
+                  optionLabel="label"
+                  optionValue="value"
+                  fluid
+                />
+              </div>
+
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  severity="primary"
+                  class="min-h-11 flex-1 inline-flex items-center justify-center gap-1.5"
+                  :disabled="stripeBusy || !workspace.activeWorkspace"
+                  @click="payWithStripe()"
+                >
+                  <CreditCard :size="15" />
+                  <span>{{ t("billing.payOnlineStripe") }}</span>
+                </Button>
+                <Button
+                  v-if="hasStripeCustomer"
+                  type="button"
+                  severity="secondary"
+                  variant="outlined"
+                  class="min-h-11 inline-flex items-center justify-center gap-1.5"
+                  :disabled="stripeBusy"
+                  @click="openPortal"
+                >
+                  <ExternalLink :size="14" />
+                  <span>{{ t("billing.manageStripePortal") }}</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bank Transfer Fallback Instructions -->
           <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="space-y-1 text-xs">
               <strong class="block text-sm font-semibold text-text">
@@ -199,15 +345,28 @@
             </Column>
             <Column :header="t('billing.colAction')">
               <template #body="{ data }">
-                <Button
-                  type="button"
-                  severity="secondary"
-                  variant="text"
-                  size="small"
-                  @click="previewInvoice = data"
-                >
-                  {{ t("billing.viewInvoice") }}
-                </Button>
+                <div class="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    severity="secondary"
+                    variant="text"
+                    size="small"
+                    @click="previewInvoice = data"
+                  >
+                    {{ t("billing.viewInvoice") }}
+                  </Button>
+                  <a
+                    v-if="data.invoicePdfUrl || data.hostedInvoiceUrl"
+                    :href="data.invoicePdfUrl || data.hostedInvoiceUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="no-underline"
+                  >
+                    <Button type="button" severity="info" variant="text" size="small">
+                      PDF
+                    </Button>
+                  </a>
+                </div>
               </template>
             </Column>
           </DataTable>
@@ -360,7 +519,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from "vue";
-import { Bell, CreditCard, FileText, LifeBuoy, MessageCircle } from "lucide-vue-next";
+import { useRoute } from "vue-router";
+import { Bell, CreditCard, ExternalLink, FileText, LifeBuoy, MessageCircle } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import Column from "primevue/column";
@@ -368,6 +528,9 @@ import DataTable from "primevue/datatable";
 import Dialog from "primevue/dialog";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
+import ProgressBar from "primevue/progressbar";
+import Select from "primevue/select";
+import SelectButton from "primevue/selectbutton";
 import Tag from "primevue/tag";
 import ToggleSwitch from "primevue/toggleswitch";
 import SupportContactDrawer from "@/components/SupportContactDrawer.vue";
@@ -376,6 +539,9 @@ import { useExpenses, friendlyError } from "@/stores/expenses";
 import { useAuth } from "@/stores/auth";
 import {
   buildWhatsappSupportUrl,
+  DEFAULT_PRICING_PLANS,
+  getPlanEffectivePriceCents,
+  type BillingInterval,
   type InvoiceStatus,
   type StoreInvoice,
 } from "@/lib/saas-types";
@@ -385,17 +551,53 @@ import { useI18n } from "@/lib/i18n";
 const workspace = useWorkspace();
 const store = useExpenses();
 const auth = useAuth();
+const route = useRoute();
 const { t } = useI18n();
 
 const supportOpen = shallowRef(false);
 const savingPrefs = shallowRef(false);
+const stripeBusy = shallowRef(false);
 const previewInvoice = ref<StoreInvoice | null>(null);
+
+const selectedPlanId = shallowRef(workspace.activeWorkspace?.billing.planId ?? "small-shop");
+const selectedInterval = shallowRef<BillingInterval>(
+  workspace.activeWorkspace?.billing.billingInterval ?? "month",
+);
+
+const checkoutFeedback = computed(() => String(route.query.checkout || ""));
+
+const intervalOptions = computed(() => [
+  { value: "month" as const, label: t("billing.monthlyOption") },
+  { value: "year" as const, label: t("billing.annualOption") },
+]);
+
+const availablePlans = computed(() =>
+  workspace.enabledPricingPlans.length
+    ? workspace.enabledPricingPlans
+    : [...DEFAULT_PRICING_PLANS],
+);
+
+const planSelectOptions = computed(() =>
+  availablePlans.value.map((p) => {
+    const price = getPlanEffectivePriceCents(p, selectedInterval.value);
+    const unit = selectedInterval.value === "year" ? t("billing.perYear") : t("billing.perMonth");
+    return {
+      value: p.id,
+      label: `${p.name} — ${money(price, "NZD")}/${unit} (${p.maxUsers} users · ${p.maxProducts.toLocaleString()} items)`,
+    };
+  }),
+);
+
+const hasStripeCustomer = computed(() =>
+  Boolean(workspace.activeWorkspace?.billing.stripeCustomerId),
+);
 
 const billingSummary = computed(() => {
   const b = workspace.activeWorkspace?.billing;
   return {
     planName: b?.planName ?? "Small Shop",
-    monthlyBaseCents: b?.monthlyBaseCents ?? 2900,
+    billingProvider: b?.billingProvider ?? "manual",
+    monthlyBaseCents: b?.monthlyBaseCents ?? 3300,
     aiAddonCents: workspace.activeWorkspace?.managedAi?.enabled
       ? workspace.activeWorkspace.managedAi.extraMonthlyFeeCents
       : 0,
@@ -418,14 +620,47 @@ const lifecycleLabel = computed(() =>
   t(`billing.status.${lifecycleStatus.value}`),
 );
 
+const trialEndDateLabel = computed(() => {
+  const ts = workspace.activeWorkspace?.billing.trialEndsAt;
+  return ts ? new Date(ts).toISOString().slice(0, 10) : billingSummary.value.nextInvoiceDate || "—";
+});
+
+const trialProgressPercent = computed(() => {
+  const rem = workspace.trialDaysRemaining ?? 0;
+  const total = workspace.platformConfig.defaultTrialDays || 30;
+  return Math.min(100, Math.max(0, Math.round(((total - rem) / total) * 100)));
+});
+
+const maxUsers = computed(() => workspace.activeWorkspace?.quotas?.maxUsers ?? 5);
+const maxProducts = computed(() => workspace.activeWorkspace?.quotas?.maxProducts ?? 1000);
+const maxAiRequests = computed(
+  () => workspace.activeWorkspace?.managedAi?.monthlyRequestLimit ?? 300,
+);
+const memberUsagePct = computed(() =>
+  Math.min(100, Math.round((workspace.members.length / Math.max(1, maxUsers.value)) * 100)),
+);
+const productUsagePct = computed(() =>
+  Math.min(100, Math.round((store.products.length / Math.max(1, maxProducts.value)) * 100)),
+);
+const aiUsagePct = computed(() =>
+  Math.min(
+    100,
+    Math.round(
+      ((workspace.currentMonthAiUsage?.requests ?? 0) / Math.max(1, maxAiRequests.value)) * 100,
+    ),
+  ),
+);
+
 const lifecycleSeverity = computed<"success" | "info" | "warn" | "danger" | "secondary">(() => {
   switch (lifecycleStatus.value) {
     case "active":
+    case "complimentary":
       return "success";
     case "trial":
       return "info";
     case "pending_payment":
     case "past_due":
+    case "paused":
       return "warn";
     case "read_only":
     case "suspended":
@@ -447,11 +682,18 @@ const statusBanner = computed<{
       detail: t("billing.gatePendingSubtitle"),
     };
   }
+  if (lifecycleStatus.value === "paused") {
+    return {
+      severity: "warn",
+      title: t("billing.status.paused"),
+      detail: t("billing.bannerPausedDetail"),
+    };
+  }
   if (lifecycleStatus.value === "suspended") {
     return {
       severity: "error",
       title: t("billing.bannerSuspendedTitle"),
-      detail: t("billing.bannerSuspendedDetail"),
+      detail: workspace.activeWorkspace?.blockClientMessage || t("billing.bannerSuspendedDetail"),
     };
   }
   if (lifecycleStatus.value === "read_only") {
@@ -465,9 +707,11 @@ const statusBanner = computed<{
     return {
       severity: "warn",
       title: t("billing.bannerOverdueTitle", { days: billingSummary.value.overdueDays }),
-      detail: t("billing.bannerOverdueDetail", {
-        remaining: Math.max(0, billingSummary.value.graceDays - billingSummary.value.overdueDays),
-      }),
+      detail:
+        workspace.activeWorkspace?.billing.paymentFailureReason ||
+        t("billing.bannerOverdueDetail", {
+          remaining: Math.max(0, billingSummary.value.graceDays - billingSummary.value.overdueDays),
+        }),
     };
   }
   return null;
@@ -498,6 +742,8 @@ watch(
   () => workspace.activeWorkspace,
   (ws) => {
     if (!ws) return;
+    selectedPlanId.value = ws.billing.planId || "small-shop";
+    selectedInterval.value = ws.billing.billingInterval ?? "month";
     billingEmail.value = ws.billing.billingEmail;
     alertEmailsCsv.value = (ws.notificationPrefs?.alertEmails ?? []).join(", ");
     notifPrefs.billingEmails = ws.notificationPrefs?.billingEmails ?? true;
@@ -517,6 +763,33 @@ function invoiceSeverity(status: InvoiceStatus): "success" | "warn" | "danger" |
 function printWindow() {
   if (typeof window !== "undefined") {
     window.print();
+  }
+}
+
+async function payWithStripe() {
+  stripeBusy.value = true;
+  try {
+    const url = await workspace.startStripeCheckout({
+      planId: selectedPlanId.value,
+      interval: selectedInterval.value,
+    });
+    window.location.assign(url);
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  } finally {
+    stripeBusy.value = false;
+  }
+}
+
+async function openPortal() {
+  stripeBusy.value = true;
+  try {
+    const url = await workspace.openStripePortal();
+    window.location.assign(url);
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  } finally {
+    stripeBusy.value = false;
   }
 }
 

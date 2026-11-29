@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   setDoc,
@@ -12,15 +13,21 @@ import {
   where,
   writeBatch,
   type Firestore,
+  type Unsubscribe,
 } from "firebase/firestore";
 import { getFirebaseApp, getSharedFirestore } from "@/lib/firebase-client";
-import type { AppData, AppMode } from "@/lib/types";
+import type { AppData, AppMode, BusinessSize } from "@/lib/types";
 import { emptyData, parseBackup } from "@/lib/storage";
 import {
+  DEFAULT_GRACE_DAYS,
   DEFAULT_PLATFORM_CONFIG,
+  DEFAULT_TRIAL_DAYS,
+  DEFAULT_WORKSPACE_FEATURES,
+  TRIAL_TERMS_VERSION,
   resolveInitialBusinessLifecycle,
   type AiUsageMonth,
   type AuditLogEntry,
+  type BillingInterval,
   type BusinessModePolicy,
   type EmailLogEntry,
   type ManagedAiConfig,
@@ -30,9 +37,11 @@ import {
   type SupportTicket,
   type UserMembershipSummary,
   type UserProfileDocument,
+  type WorkspaceAdminNote,
   type WorkspaceBanner,
   type WorkspaceBilling,
   type WorkspaceDocument,
+  type WorkspaceFeatureFlags,
   type WorkspaceInvite,
   type WorkspaceLifecycleStatus,
   type WorkspaceMember,
@@ -163,14 +172,20 @@ export async function createCloudWorkspace(
     ownerEmail: string;
     ownerDisplayName: string;
     initialData: AppData;
+    businessSize?: BusinessSize;
     planId?: string;
     planName?: string;
+    billingInterval?: BillingInterval;
     monthlyBaseCents?: number;
+    annualBaseCents?: number;
     maxUsers?: number;
     maxProducts?: number;
+    includedAiRequests?: number;
+    defaultFeatures?: Partial<WorkspaceFeatureFlags>;
     billingEmail?: string;
     trialDays?: number;
     graceDays?: number;
+    trialTermsAccepted?: boolean;
     businessModePolicy?: BusinessModePolicy;
     isPlatformOwner?: boolean;
   },
@@ -191,7 +206,7 @@ export async function createCloudWorkspace(
     );
   }
 
-  const trialDays = params.trialDays ?? 14;
+  const trialDays = params.trialDays ?? DEFAULT_TRIAL_DAYS;
   const trialEndsAt = now + trialDays * 24 * 60 * 60 * 1000;
   const nextInvoiceDate = new Date(trialEndsAt).toISOString().slice(0, 10);
   const lifecycleStatus: WorkspaceLifecycleStatus =
@@ -200,6 +215,11 @@ export async function createCloudWorkspace(
         ? "active"
         : resolveInitialBusinessLifecycle(params.businessModePolicy, trialDays)
       : "active";
+
+  const businessSize =
+    params.businessSize ?? params.initialData.profile?.businessSize ?? "small";
+  const monthlyBaseCents = params.monthlyBaseCents ?? (mode === "business" ? 3300 : 0);
+  const annualBaseCents = params.annualBaseCents ?? monthlyBaseCents * 10;
 
   const workspace: WorkspaceDocument = {
     id: workspaceId,
@@ -212,34 +232,55 @@ export async function createCloudWorkspace(
     ...(params.initialData.profile?.businessType
       ? { businessType: params.initialData.profile.businessType }
       : {}),
+    ...(mode === "business" ? { businessSize } : {}),
     ownerUid: params.ownerUid,
     ownerEmail: params.ownerEmail,
     lifecycleStatus,
+    allowExportWhileBlocked: true,
+    ...(mode === "business"
+      ? {
+          featureFlags: {
+            ...DEFAULT_WORKSPACE_FEATURES,
+            staffPinMode: businessSize !== "solo",
+            dailyOwnerDigest: businessSize === "medium" || businessSize === "multi_site",
+            ...(params.defaultFeatures ?? {}),
+          },
+        }
+      : {}),
     billing: {
       planId: params.planId ?? (mode === "business" ? "small-shop" : "personal-free"),
       planName: params.planName ?? (mode === "business" ? "Small Shop" : "Personal Free"),
-      monthlyBaseCents: params.monthlyBaseCents ?? (mode === "business" ? 2900 : 0),
+      billingProvider: "manual",
+      billingInterval: params.billingInterval ?? "month",
+      monthlyBaseCents,
+      annualBaseCents,
       aiAddonCents: 0,
       currency: "NZD",
       billingEmail: params.billingEmail?.trim() || params.ownerEmail,
       billingCycleDay: Math.min(28, new Date(now).getDate()),
       ...(mode === "business" && lifecycleStatus === "trial" ? { trialEndsAt } : {}),
+      ...(mode === "business" && params.trialTermsAccepted
+        ? {
+            trialTermsAcceptedAt: now,
+            trialTermsVersion: TRIAL_TERMS_VERSION,
+          }
+        : {}),
       nextInvoiceDate,
       overdueDays: 0,
-      graceDays: params.graceDays ?? 7,
+      graceDays: params.graceDays ?? DEFAULT_GRACE_DAYS,
     },
     managedAi: {
       enabled: false,
       provider: "gemini",
-      model: "gemini-2.5-flash",
-      monthlyRequestLimit: 500,
-      monthlyTokenLimit: 1_000_000,
+      model: "gemini-3.5-flash-lite",
+      monthlyRequestLimit: Math.max(300, params.includedAiRequests ?? 300),
+      monthlyTokenLimit: Math.max(300, params.includedAiRequests ?? 300) * 2000,
       extraMonthlyFeeCents: 0,
     },
     quotas: {
-      maxUsers: params.maxUsers ?? (params.planId === "medium-business" ? 20 : 5),
-      maxProducts: params.maxProducts ?? (params.planId === "medium-business" ? 5000 : 500),
-      maxMonthlyAiRequests: 500,
+      maxUsers: params.maxUsers ?? (params.planId === "multi-site" ? 30 : params.planId === "growth-shop" ? 15 : 5),
+      maxProducts: params.maxProducts ?? (params.planId === "multi-site" ? 15000 : params.planId === "growth-shop" ? 3500 : 1000),
+      maxMonthlyAiRequests: Math.max(300, params.includedAiRequests ?? 300),
     },
     stats: {
       memberCount: 1,
@@ -466,6 +507,27 @@ export async function fetchWorkspaceDoc(
   return snap.exists() ? (snap.data() as WorkspaceDocument) : null;
 }
 
+/**
+ * Real-time listener on a workspace document so admin blocks, activations,
+ * trial extensions, banners, and Stripe webhook activations take effect
+ * immediately on every open shop device without reloading.
+ */
+export function subscribeWorkspaceDoc(
+  workspaceId: string,
+  onChange: (workspace: WorkspaceDocument | null) => void,
+  database?: Firestore,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db(database), "workspaces", workspaceId),
+    (snap) => {
+      onChange(snap.exists() ? (snap.data() as WorkspaceDocument) : null);
+    },
+    () => {
+      // Keep last known snapshot intact on transient offline errors
+    },
+  );
+}
+
 export async function fetchWorkspaceMembers(
   workspaceId: string,
   database?: Firestore,
@@ -530,6 +592,18 @@ export async function updateWorkspaceMemberRole(
   await updateDoc(
     doc(db(database), "workspaces", workspaceId, "members", memberUid),
     { role, updatedAt: Date.now() },
+  );
+}
+
+export async function updateWorkspaceMemberStatus(
+  workspaceId: string,
+  memberUid: string,
+  status: "active" | "disabled",
+  database?: Firestore,
+): Promise<void> {
+  await updateDoc(
+    doc(db(database), "workspaces", workspaceId, "members", memberUid),
+    { status, updatedAt: Date.now() },
   );
 }
 
@@ -630,8 +704,13 @@ export async function updateWorkspaceAdminControl(
   workspaceId: string,
   patch: {
     mode?: AppMode;
+    businessSize?: BusinessSize;
     ownerUid?: string;
     lifecycleStatus?: WorkspaceLifecycleStatus;
+    blockReason?: string | null;
+    blockClientMessage?: string | null;
+    allowExportWhileBlocked?: boolean;
+    featureFlags?: Partial<WorkspaceFeatureFlags>;
     billing?: Partial<WorkspaceBilling>;
     quotas?: Partial<WorkspaceQuotas>;
     managedAi?: Partial<ManagedAiConfig>;
@@ -645,11 +724,30 @@ export async function updateWorkspaceAdminControl(
   if (patch.mode !== undefined) {
     updates.mode = patch.mode;
   }
+  if (patch.businessSize !== undefined) {
+    updates.businessSize = patch.businessSize;
+  }
   if (patch.lifecycleStatus !== undefined) {
     updates.lifecycleStatus = patch.lifecycleStatus;
   }
+  if (patch.blockReason !== undefined) {
+    updates.blockReason = patch.blockReason;
+  }
+  if (patch.blockClientMessage !== undefined) {
+    updates.blockClientMessage = patch.blockClientMessage;
+  }
+  if (patch.allowExportWhileBlocked !== undefined) {
+    updates.allowExportWhileBlocked = patch.allowExportWhileBlocked;
+  }
   if (patch.supportBanner !== undefined) {
     updates.supportBanner = patch.supportBanner;
+  }
+  if (patch.featureFlags) {
+    for (const [key, value] of Object.entries(patch.featureFlags)) {
+      if (value !== undefined) {
+        updates[`featureFlags.${key}`] = value;
+      }
+    }
   }
   if (patch.billing) {
     for (const [key, value] of Object.entries(patch.billing)) {
@@ -674,11 +772,11 @@ export async function updateWorkspaceAdminControl(
   }
   await updateDoc(doc(firestore, "workspaces", workspaceId), updates);
 
-  if (patch.mode !== undefined) {
-    await updateDoc(doc(firestore, "workspaces", workspaceId, "meta", "settings"), {
-      "profile.mode": patch.mode,
-      updatedAt: now,
-    }).catch(() => {});
+  if (patch.mode !== undefined || patch.businessSize !== undefined) {
+    const metaUpdates: Record<string, unknown> = { updatedAt: now };
+    if (patch.mode !== undefined) metaUpdates["profile.mode"] = patch.mode;
+    if (patch.businessSize !== undefined) metaUpdates["profile.businessSize"] = patch.businessSize;
+    await updateDoc(doc(firestore, "workspaces", workspaceId, "meta", "settings"), metaUpdates).catch(() => {});
   }
 
   if (patch.ownerUid && (patch.mode !== undefined || patch.lifecycleStatus !== undefined)) {
@@ -691,6 +789,30 @@ export async function updateWorkspaceAdminControl(
     }
     await updateDoc(doc(firestore, "users", patch.ownerUid), memberUpdates).catch(() => {});
   }
+}
+
+export async function fetchWorkspaceAdminNote(
+  workspaceId: string,
+  database?: Firestore,
+): Promise<WorkspaceAdminNote | null> {
+  const snap = await getDoc(
+    doc(db(database), "platform", "workspaceNotes", "entries", workspaceId),
+  );
+  return snap.exists() ? (snap.data() as WorkspaceAdminNote) : null;
+}
+
+export async function saveWorkspaceAdminNote(
+  note: WorkspaceAdminNote,
+  database?: Firestore,
+): Promise<void> {
+  await setDoc(
+    doc(db(database), "platform", "workspaceNotes", "entries", note.workspaceId),
+    {
+      ...note,
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
 }
 
 export async function fetchPlatformEmailLogs(
@@ -766,6 +888,8 @@ export async function markInvoicePaidLocally(
   );
   batch.update(doc(firestore, "workspaces", params.workspaceId), {
     lifecycleStatus: "active",
+    blockReason: null,
+    blockClientMessage: null,
     "billing.overdueDays": 0,
     "billing.lastPaidAt": now,
     updatedAt: now,

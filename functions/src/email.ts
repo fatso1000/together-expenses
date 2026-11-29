@@ -11,7 +11,9 @@ export type EmailTemplate =
   | "store_alert"
   | "team_invite"
   | "payment_receipt"
-  | "support_ticket";
+  | "support_ticket"
+  | "trial_reminder"
+  | "daily_digest";
 
 export interface DispatchEmailInput {
   workspaceId?: string;
@@ -82,9 +84,41 @@ export function renderEmailHtml(
       <p style="font-size:12px;color:#6b7280;">Sign in or register using this email address to accept your invite.</p>
     `;
   } else if (template === "overdue_warning") {
+    const ctaUrl = typeof data.payUrl === "string" ? data.payUrl : "";
     body = `
       <p style="color:#b91c1c;font-weight:700;">Payment Overdue Notice</p>
       <p>${escapeHtml(data.message || "Your monthly app usage invoice is overdue. Please arrange payment to avoid temporary read-only mode.")}</p>
+      ${ctaUrl ? `<p><a href="${escapeHtml(ctaUrl)}" style="display:inline-block;padding:10px 18px;background:#10b981;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Pay Now Online</a></p>` : ""}
+    `;
+  } else if (template === "trial_reminder") {
+    const daysLeft = typeof data.daysRemaining === "number" ? data.daysRemaining : 0;
+    const planName = escapeHtml(data.planName || "Business");
+    const priceLabel = formatNzd(data.monthlyBaseCents);
+    const appUrl = escapeHtml(data.appUrl || "https://expenses-tracker-fec08.web.app/#/settings/billing");
+    body = `
+      <p>Hi ${escapeHtml(data.workspaceName || "Team")},</p>
+      <p>${
+        daysLeft > 0
+          ? `Your 30-day free trial has <strong>${daysLeft} day(s)</strong> remaining.`
+          : "Your 30-day free trial has ended and your workspace has entered temporary Read-Only grace mode."
+      }</p>
+      <p>Your selected plan is <strong>${planName}</strong> (${priceLabel}/month incl. GST). Activate your subscription anytime to keep recording sales, expenses, and inventory without interruption.</p>
+      <p><a href="${appUrl}" style="display:inline-block;padding:10px 18px;background:#10b981;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Activate Subscription</a></p>
+      <p style="font-size:12px;color:#6b7280;">Your records remain safe and exportable at all times.</p>
+    `;
+  } else if (template === "daily_digest") {
+    const lowStock = Array.isArray(data.lowStockItems) ? data.lowStockItems : [];
+    const lowStockHtml = lowStock.length
+      ? `<ul>${lowStock.map((item: unknown) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+      : "<p>All tracked inventory items are above reorder levels.</p>";
+    body = `
+      <p>Daily summary for <strong>${escapeHtml(data.workspaceName || "Your Store")}</strong> (${escapeHtml(data.date || "")}):</p>
+      <ul>
+        <li><strong>Today's Sales:</strong> ${formatNzd(data.todaySalesCents)} (${escapeHtml(data.saleCount ?? 0)} transactions)</li>
+        <li><strong>Today's Expenses:</strong> ${formatNzd(data.todayExpensesCents)}</li>
+      </ul>
+      <p style="font-weight:700;margin-top:16px;">Low-Stock Watchlist</p>
+      ${lowStockHtml}
     `;
   } else {
     body = `<p>${escapeHtml(data.message || subject)}</p>`;

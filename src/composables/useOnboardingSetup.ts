@@ -19,6 +19,7 @@ import {
   businessDefaultCategories,
   type AllocationPlan,
   type AppMode,
+  type BusinessSize,
   type BusinessType,
   type CategoryDefinition,
   type CategoryLimit,
@@ -28,6 +29,11 @@ import {
   type Product,
   type WorkspaceAccount,
 } from "@/lib/types";
+import {
+  getPlanForBusinessSize,
+  type BillingInterval,
+} from "@/lib/saas-types";
+import { useWorkspace } from "@/stores/workspace";
 import { DEFAULT_REGION_CODE, type RegionCode } from "@/lib/regions";
 import { getBusinessTypePreset } from "@/lib/modes";
 import { productId } from "@/lib/products";
@@ -80,11 +86,13 @@ function safeParseCents(value: string): number {
 
 export function useOnboardingSetup() {
   const store = useExpenses();
+  const workspace = useWorkspace();
 
   const selectedMode = shallowRef<AppMode>("personal");
   const currentStepIndex = shallowRef(0);
   const submitting = shallowRef(false);
   const submitError = shallowRef("");
+  const stepError = shallowRef("");
 
   const steps = computed<OnboardingStepId[]>(() =>
     selectedMode.value === "business"
@@ -118,10 +126,11 @@ export function useOnboardingSetup() {
   const initialGoalName = shallowRef("");
   const initialGoalTarget = shallowRef("");
 
-  // Business Steps 1-3: Profile, Cash & Bank Accounts, Catalog
+  // Business Steps 1-3: Profile, Business Size, Cash & Bank Accounts, Catalog, Billing
   const businessForm = reactive({
     name: "",
     businessType: "cafe" as BusinessType,
+    businessSize: "small" as BusinessSize,
     gstRegistered: true,
     gstRatePercent: 15,
     gstInclusive: true,
@@ -132,8 +141,29 @@ export function useOnboardingSetup() {
     includeStarterCatalog: true,
     loadBusinessDemo: false,
     billingPlanId: "small-shop",
+    billingInterval: "month" as BillingInterval,
     billingEmail: "",
+    trialTermsAccepted: false,
   });
+
+  function selectBusinessSize(size: BusinessSize) {
+    businessForm.businessSize = size;
+    const matched = getPlanForBusinessSize(
+      size,
+      workspace.platformConfig.pricingPlans,
+    );
+    if (matched) {
+      businessForm.billingPlanId = matched.id;
+    }
+  }
+
+  function selectBillingPlan(planId: string) {
+    businessForm.billingPlanId = planId;
+    const match = workspace.platformConfig.pricingPlans.find((p) => p.id === planId);
+    if (match?.businessSize) {
+      businessForm.businessSize = match.businessSize;
+    }
+  }
 
   // Custom Categories (shared)
   const customCategories = ref<CategoryDefinition[]>([]);
@@ -336,13 +366,33 @@ export function useOnboardingSetup() {
     );
   }
 
+  const isCurrentStepSkippable = computed(
+    () => currentStepId.value !== "business_billing" && !isLastStep.value,
+  );
+
+  function validateCurrentStep(): boolean {
+    stepError.value = "";
+    if (
+      selectedMode.value === "business" &&
+      currentStepId.value === "business_billing" &&
+      !workspace.isPlatformOwner &&
+      !businessForm.trialTermsAccepted
+    ) {
+      stepError.value = "Please acknowledge the 30-day free trial terms before continuing.";
+      return false;
+    }
+    return true;
+  }
+
   function nextStep() {
+    if (!validateCurrentStep()) return;
     if (currentStepIndex.value < steps.value.length - 1) {
       currentStepIndex.value += 1;
     }
   }
 
   function prevStep() {
+    stepError.value = "";
     if (currentStepIndex.value > 0) {
       currentStepIndex.value -= 1;
     }
@@ -350,9 +400,21 @@ export function useOnboardingSetup() {
 
   function goToStep(stepId: OnboardingStepId) {
     const index = steps.value.indexOf(stepId);
-    if (index >= 0) {
-      currentStepIndex.value = index;
+    if (index < 0) return;
+    // Prevent jumping past business_billing to review without accepting the 30-day trial disclaimer
+    if (
+      selectedMode.value === "business" &&
+      stepId === "review" &&
+      !workspace.isPlatformOwner &&
+      !businessForm.trialTermsAccepted
+    ) {
+      const billingIdx = steps.value.indexOf("business_billing");
+      if (billingIdx >= 0) currentStepIndex.value = billingIdx;
+      stepError.value = "Please acknowledge the 30-day free trial terms before continuing.";
+      return;
     }
+    stepError.value = "";
+    currentStepIndex.value = index;
   }
 
   async function submitSetup(): Promise<{
@@ -365,6 +427,11 @@ export function useOnboardingSetup() {
       const now = Date.now();
 
       if (selectedMode.value === "business") {
+        if (!workspace.isPlatformOwner && !businessForm.trialTermsAccepted) {
+          throw new Error(
+            "Please acknowledge the 30-day free trial terms on the Plan & Billing step before completing setup.",
+          );
+        }
         const cashFloat = parseOptionalMoney(businessForm.cashTillFloat);
         const bankInitial = parseOptionalMoney(businessForm.bankInitial);
         const eftposInitial = parseOptionalMoney(businessForm.eftposInitial);
@@ -415,6 +482,7 @@ export function useOnboardingSetup() {
             regionCode: regionCode.value,
             baseCurrency: "NZD",
             businessType: businessForm.businessType,
+            businessSize: businessForm.businessSize,
             gstRegistered: businessForm.gstRegistered,
             gstRatePercent: businessForm.gstRegistered ? businessForm.gstRatePercent : 0,
             gstInclusive: businessForm.gstInclusive,
@@ -437,8 +505,11 @@ export function useOnboardingSetup() {
             ? starterBusinessProducts.value
             : [],
           loadBusinessDemo: businessForm.loadBusinessDemo,
+          businessSize: businessForm.businessSize,
           billingPlanId: businessForm.billingPlanId,
+          billingInterval: businessForm.billingInterval,
           billingEmail: businessForm.billingEmail.trim() || undefined,
+          trialTermsAccepted: businessForm.trialTermsAccepted,
           ...(isDesktop
             ? {
                 ollama: {
@@ -447,7 +518,7 @@ export function useOnboardingSetup() {
                 },
               }
             : {}),
-          enableCloudSync: enableCloudSync.value,
+          enableCloudSync: false,
         };
 
         return await store.completeOnboardingSetup(payload);
@@ -540,10 +611,14 @@ export function useOnboardingSetup() {
     currentStepId,
     isFirstStep,
     isLastStep,
+    isCurrentStepSkippable,
     submitting,
     submitError,
+    stepError,
     accountsForm,
     businessForm,
+    selectBusinessSize,
+    selectBillingPlan,
     starterBusinessProducts,
     budgetMode,
     singleWeeklyLimit,

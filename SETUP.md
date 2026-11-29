@@ -98,7 +98,83 @@ GOOGLE_APPLICATION_CREDENTIALS=./service-account.json \
 
 Sign out and sign back in to refresh your ID token. You will now see the **Backoffice** button in the sidebar and the hidden **Managed AI (owner-funded)** controls.
 
-## 5. Blaze Cost Guardrails
+## 5. Stripe Billing, Checkout, Customer Portal & Webhook Setup
+
+The app integrates with **Stripe Billing** via Firebase Cloud Functions (`functions/src/stripe.ts`) using native `fetch` and HMAC-SHA256 webhook verification (no extra npm packages required). Manual NZ bank transfers continue to work alongside Stripe as a fallback.
+
+### 5.1 Create Your Stripe Account & API Keys
+
+1. Sign in to [Stripe Dashboard](https://dashboard.stripe.com) (set country to **New Zealand / NZD**).
+2. Start in **Test mode** first so you can test the full checkout → webhook → auto-unlock flow safely.
+3. Go to **Developers → API keys** and copy your **Secret key** (`sk_test_...` for testing, `sk_live_...` for production).
+
+### 5.2 (Optional) Create Fixed Stripe Products & Prices
+
+Stripe Checkout works out of the box using dynamic `price_data` from your Backoffice plan prices (`$19 / $33 / $59 / $99 NZD`). If you prefer fixed Stripe catalog prices (recommended for cleaner Stripe reports & Customer Portal plan switching):
+
+1. In Stripe Dashboard → **Product catalog**, create products for your 4 Business Size tiers:
+   - **Solo** — `$19.00 NZD/month` and `$190.00 NZD/year`
+   - **Small Shop** — `$33.00 NZD/month` and `$330.00 NZD/year`
+   - **Growth Shop** — `$59.00 NZD/month` and `$590.00 NZD/year`
+   - **Multi-Site Pro** — `$99.00 NZD/month` and `$990.00 NZD/year`
+2. Copy each `price_...` ID and paste it into **Backoffice (`/admin`) → Platform settings → Business plans & pricing** (`Stripe Monthly Price ID` / `Stripe Annual Price ID`), then click **Save**.
+3. Optionally create promo codes under **Product catalog → Coupons** (e.g. `FOUNDING30` for 30% off for your first 10 local shops)—Checkout already has `allow_promotion_codes: true` enabled.
+
+### 5.3 Enable the Stripe Customer Portal
+
+1. Go to **Settings → Billing → Customer portal** in Stripe Dashboard.
+2. Enable:
+   - Update payment methods (cards, Apple Pay, Google Pay)
+   - View invoice history & download PDF receipts
+   - Switch plans (if using fixed Stripe Prices above)
+   - Cancel subscriptions (set to **Cancel at end of billing period** so shops keep access through paid days)
+3. Set the default return URL to `https://expenses-tracker-fec08.web.app/#/settings/billing` (or your custom domain) and click **Save changes**.
+
+### 5.4 Configure Webhook Endpoint in Stripe
+
+1. Go to **Developers → Webhooks → Add endpoint**.
+2. Set the **Endpoint URL** to your deployed `stripeWebhook` function URL:
+   ```text
+   https://australia-southeast1-expenses-tracker-fec08.cloudfunctions.net/stripeWebhook
+   ```
+3. Select these **6 events**:
+   - `checkout.session.completed`
+   - `invoice.paid`
+   - `invoice.payment_failed`
+   - `customer.subscription.trial_will_end`
+   - `customer.subscription.updated`
+   - `customer.subscription.deleted`
+4. Click **Add endpoint**, then click **Reveal** on **Signing secret** (`whsec_...`).
+
+### 5.5 Add Stripe Environment Variables & Deploy Functions
+
+Create `functions/.env` (never commit this file—ensure `.env` is ignored) or set the variables in Google Cloud Run / Cloud Functions environment config for project `expenses-tracker-fec08`:
+
+```env
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+```
+
+> Note: Keep `functions/.env` out of Git (`echo "functions/.env" >> .gitignore` if not already ignored). When switching from Test mode to Live mode, replace both values with your live `sk_live_...` and live webhook `whsec_...` and redeploy.
+
+Deploy the functions & updated Firestore rules:
+
+```bash
+firebase deploy --only firestore:rules,functions --project expenses-tracker-fec08
+```
+
+### 5.6 Test End-to-End Before Going Live
+
+1. Create a test Business workspace during onboarding (verify the Business Size selector updates the price and the 30-day trial disclaimer checkbox is required).
+2. Open **Settings → Billing & Invoices** (or **Backoffice → Control → Billing → Generate Stripe pay link**) and click **Pay online with Stripe**.
+3. Complete checkout with Stripe test card `4242 4242 4242 4242` (any future expiry & CVC).
+4. Confirm:
+   - Stripe Dashboard → Webhooks shows `200 OK` on `checkout.session.completed` and `invoice.paid`.
+   - The workspace immediately switches to **Active** in real time (without reloading) and shows the paid invoice with a **PDF** link.
+   - Clicking **Manage billing** opens the Stripe Customer Portal cleanly.
+5. In **Backoffice (`/admin`)**, test **Block access** → verify the client browser immediately switches to the lock screen (`WorkspaceBlockedGate`) with **Pay online with Stripe** and **Download my data (JSON)**, then click **Enable project** to confirm instant unlock.
+
+## 6. Blaze Cost Guardrails
 
 Before onboarding paying shops on Firebase Blaze:
 1. Open **Google Cloud Console → Billing → Budgets & alerts** for `expenses-tracker-fec08`.

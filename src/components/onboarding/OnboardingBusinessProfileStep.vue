@@ -48,6 +48,60 @@
       </div>
     </div>
 
+    <!-- Business Size Selector (Adjusts Plan & Pricing Automatically) -->
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <span class="block text-xs font-semibold uppercase tracking-wider text-muted">
+          {{ t("business.sizes.heading") }}
+        </span>
+        <span class="text-[11px] text-accent font-medium">
+          {{ t("business.sizes.autoAdjustHint") }}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <Button
+          v-for="size in BUSINESS_SIZE_OPTIONS"
+          :key="size.id"
+          type="button"
+          variant="text"
+          severity="secondary"
+          :aria-pressed="setup.businessForm.businessSize === size.id"
+          class="flex! flex-col! items-start! justify-between! gap-2! p-3.5! rounded-xl! border! text-left! w-full!"
+          :class="
+            setup.businessForm.businessSize === size.id
+              ? 'border-accent! bg-[var(--success-bg)]/45! ring-1! ring-accent/40!'
+              : 'border-[var(--border)]! bg-[var(--surface-card)]! hover:border-white/20!'
+          "
+          :data-testid="`business-size-${size.id}`"
+          @click="setup.selectBusinessSize(size.id)"
+        >
+          <div class="flex items-center justify-between gap-2 w-full">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="text-sm font-bold text-text truncate">{{ t(size.labelKey) }}</span>
+              <span
+                v-if="size.recommended"
+                class="text-[10px] font-semibold uppercase tracking-wider text-accent shrink-0"
+              >
+                {{ t("billing.recommended") }}
+              </span>
+            </div>
+            <strong class="text-sm font-bold font-heading tabular-nums text-accent shrink-0">
+              {{ money(planForSize(size.id).monthlyPriceCents, "NZD") }}/mo
+            </strong>
+          </div>
+          <div class="space-y-0.5 w-full">
+            <span class="block text-[11px] font-semibold text-text/90">
+              {{ t(size.teamRangeKey) }} · {{ planForSize(size.id).maxUsers }} {{ t("business.sizes.usersShort") }} · {{ planForSize(size.id).maxProducts.toLocaleString() }} {{ t("business.sizes.itemsShort") }}
+            </span>
+            <span class="block text-xs text-muted font-normal leading-snug whitespace-normal">
+              {{ t(size.descKey) }}
+            </span>
+          </div>
+        </Button>
+      </div>
+    </div>
+
     <!-- Business Type Preset Grid -->
     <div class="space-y-2">
       <span class="block text-xs font-semibold uppercase tracking-wider text-muted">
@@ -131,15 +185,27 @@ import InputText from "primevue/inputtext";
 import Select from "primevue/select";
 import ToggleSwitch from "primevue/toggleswitch";
 import { BUSINESS_TYPE_PRESETS } from "@/lib/modes";
+import {
+  BUSINESS_SIZE_OPTIONS,
+  getPlanForBusinessSize,
+} from "@/lib/saas-types";
 import { getAllRegionTemplates } from "@/lib/regions";
+import { money } from "@/lib/finance";
+import { useWorkspace } from "@/stores/workspace";
 import { useI18n } from "@/lib/i18n";
+import type { BusinessSize } from "@/lib/types";
 import type { OnboardingSetupContext } from "@/composables/useOnboardingSetup";
 
 defineProps<{
   setup: OnboardingSetupContext;
 }>();
 
+const workspace = useWorkspace();
 const { t } = useI18n();
+
+function planForSize(size: BusinessSize) {
+  return getPlanForBusinessSize(size, workspace.platformConfig.pricingPlans);
+}
 
 const regionOptions = computed(() =>
   getAllRegionTemplates().map((preset) => ({

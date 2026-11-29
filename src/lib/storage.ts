@@ -30,6 +30,7 @@ import {
   type StockMovementReason,
   type DailyClose,
   type AppMode,
+  type BusinessSize,
   type BusinessType,
 } from "@/lib/types";
 import { DEFAULT_REGION_CODE } from "@/lib/regions";
@@ -314,6 +315,12 @@ export function parseBackup(source: string): AppData {
   if (data.profile && typeof data.profile === "object") {
     const raw = data.profile as Partial<WorkspaceProfile>;
     const mode: AppMode = raw.mode === "business" ? "business" : "personal";
+    const VALID_BUSINESS_SIZES: readonly BusinessSize[] = [
+      "solo",
+      "small",
+      "medium",
+      "multi_site",
+    ];
     if (
       (raw.mode !== undefined && raw.mode !== "personal" && raw.mode !== "business") ||
       (raw.name !== undefined && !text(raw.name, 100, true)) ||
@@ -321,6 +328,7 @@ export function parseBackup(source: string): AppData {
       (raw.baseCurrency !== undefined && !text(raw.baseCurrency, 10)) ||
       (raw.displayCurrency !== undefined && !text(raw.displayCurrency, 10)) ||
       (raw.businessType !== undefined && !VALID_BUSINESS_TYPES.includes(raw.businessType)) ||
+      (raw.businessSize !== undefined && !VALID_BUSINESS_SIZES.includes(raw.businessSize)) ||
       (raw.gstRegistered !== undefined && typeof raw.gstRegistered !== "boolean") ||
       (raw.gstRatePercent !== undefined && !finiteNumber(raw.gstRatePercent, 0, 100)) ||
       (raw.gstInclusive !== undefined && typeof raw.gstInclusive !== "boolean") ||
@@ -339,6 +347,7 @@ export function parseBackup(source: string): AppData {
       baseCurrency: raw.baseCurrency || "NZD",
       ...(raw.displayCurrency ? { displayCurrency: raw.displayCurrency } : {}),
       ...(raw.businessType ? { businessType: raw.businessType } : {}),
+      ...(raw.businessSize ? { businessSize: raw.businessSize } : {}),
       ...(raw.gstRegistered !== undefined ? { gstRegistered: raw.gstRegistered } : {}),
       ...(raw.gstRatePercent !== undefined ? { gstRatePercent: raw.gstRatePercent } : {}),
       ...(raw.gstInclusive !== undefined ? { gstInclusive: raw.gstInclusive } : {}),

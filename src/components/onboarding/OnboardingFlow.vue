@@ -223,6 +223,11 @@
           </template>
         </Card>
 
+        <!-- Step Validation Warning (e.g. mandatory 30-day trial disclaimer) -->
+        <Message v-if="setup.stepError.value" severity="warn" :closable="false">
+          {{ setup.stepError.value }}
+        </Message>
+
         <!-- Navigation Footer -->
         <div class="flex flex-wrap items-center justify-between gap-3">
           <Button
@@ -239,7 +244,7 @@
 
           <div class="flex items-center gap-2.5 ml-auto">
             <Button
-              v-if="!setup.isLastStep.value"
+              v-if="setup.isCurrentStepSkippable.value"
               type="button"
               severity="secondary"
               variant="text"
@@ -370,6 +375,7 @@ import {
 import Button from "primevue/button";
 import Card from "primevue/card";
 import InputText from "primevue/inputtext";
+import Message from "primevue/message";
 import ProgressBar from "primevue/progressbar";
 import DatabaseConnectCard from "@/components/data/DatabaseConnectCard.vue";
 import OnboardingWelcome from "@/components/onboarding/OnboardingWelcome.vue";

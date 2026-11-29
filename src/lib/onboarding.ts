@@ -2,6 +2,7 @@ import type {
   AllocationPlan,
   AppData,
   AppMode,
+  BusinessSize,
   CategoryDefinition,
   CategoryLimit,
   DayOfWeek,
@@ -12,6 +13,7 @@ import type {
   WorkspaceAccount,
   WorkspaceProfile,
 } from "@/lib/types";
+import type { BillingInterval } from "@/lib/saas-types";
 
 export const onboardingCompletedKey = "expenses-onboarding-completed";
 
@@ -42,8 +44,11 @@ export interface OnboardingSetupPayload {
     host: string;
     model: string;
   };
+  businessSize?: BusinessSize;
   billingPlanId?: string;
+  billingInterval?: BillingInterval;
   billingEmail?: string;
+  trialTermsAccepted?: boolean;
   enableCloudSync: boolean;
 }
 

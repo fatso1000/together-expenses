@@ -99,6 +99,18 @@
 
           <Button
             type="button"
+            severity="secondary"
+            variant="outlined"
+            size="small"
+            class="inline-flex items-center gap-1.5 min-h-11"
+            @click="csvDialogOpen = true"
+          >
+            <Upload :size="15" />
+            <span>{{ t("business.inventory.importCsv") }}</span>
+          </Button>
+
+          <Button
+            type="button"
             severity="primary"
             size="small"
             class="inline-flex items-center gap-1.5 min-h-11"
@@ -478,6 +490,66 @@
       </form>
     </Drawer>
 
+    <!-- Bulk CSV Catalog Import Dialog -->
+    <Dialog
+      v-model:visible="csvDialogOpen"
+      modal
+      :draggable="false"
+      class="w-full! max-w-lg!"
+      :header="t('business.inventory.importCsvTitle')"
+    >
+      <div class="space-y-4 text-xs">
+        <p class="text-muted m-0 leading-relaxed">
+          {{ t("business.inventory.importCsvHint") }}
+        </p>
+
+        <Message v-if="csvError" severity="error" :closable="false">{{ csvError }}</Message>
+
+        <div class="flex items-center gap-2">
+          <Button
+            type="button"
+            severity="secondary"
+            variant="outlined"
+            size="small"
+            class="inline-flex items-center gap-1.5"
+            @click="csvFileInput?.click()"
+          >
+            <Upload :size="14" />
+            <span>{{ t("business.inventory.chooseCsvFile") }}</span>
+          </Button>
+          <input
+            ref="csvFileInput"
+            type="file"
+            accept=".csv,text/csv"
+            class="sr-only"
+            @change="handleCsvFile"
+          />
+        </div>
+
+        <Textarea
+          v-model="csvText"
+          rows="7"
+          placeholder="Flat White, COF-01, 1.45, 5.80, 0, 0&#10;Oat Milk 1L, MLK-02, 3.90, 6.50, 24, 8"
+          class="font-mono text-xs"
+          fluid
+        />
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+          <Button type="button" severity="secondary" variant="outlined" @click="csvDialogOpen = false">
+            {{ t("common.cancel") }}
+          </Button>
+          <Button
+            type="button"
+            severity="primary"
+            :disabled="csvImporting || !csvText.trim()"
+            @click="runCsvImport"
+          >
+            {{ t("business.inventory.importCsvAction") }}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+
     <!-- Supplier Reorder List Dialog -->
     <Dialog
       v-model:visible="reorderDialogOpen"
@@ -536,7 +608,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef } from "vue";
+import { computed, reactive, ref, shallowRef, useTemplateRef } from "vue";
 import {
   ArrowUpDown,
   ClipboardList,
@@ -546,6 +618,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Upload,
 } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
@@ -751,6 +824,75 @@ async function submitAdjustment() {
     adjustDrawerOpen.value = false;
   } catch (reason) {
     adjustError.value = friendlyError(reason);
+  }
+}
+
+// Bulk CSV Import Dialog
+const csvDialogOpen = shallowRef(false);
+const csvText = shallowRef("");
+const csvError = shallowRef("");
+const csvImporting = shallowRef(false);
+const csvFileInput = useTemplateRef<HTMLInputElement>("csvFileInput");
+
+async function handleCsvFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    csvText.value = await file.text();
+    csvError.value = "";
+  } catch (reason) {
+    csvError.value = friendlyError(reason);
+  } finally {
+    input.value = "";
+  }
+}
+
+async function runCsvImport() {
+  csvError.value = "";
+  csvImporting.value = true;
+  try {
+    const lines = csvText.value
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const parsed: Array<Omit<Product, "id" | "aliases">> = [];
+    for (const line of lines) {
+      const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+      const title = cols[0];
+      if (!title || title.toLowerCase() === "name" || title.toLowerCase() === "title") {
+        continue;
+      }
+      const sku = cols[1] || undefined;
+      const defaultCost = cols[2] ? parseOptionalMoney(cols[2]) : 0;
+      const sellingPrice = cols[3] ? parseOptionalMoney(cols[3]) : 0;
+      const stockQuantity = cols[4] ? Number(cols[4]) || 0 : 0;
+      const reorderLevel = cols[5] ? Math.max(0, Number(cols[5]) || 0) : 0;
+      const trackStock = stockQuantity > 0 || reorderLevel > 0;
+      parsed.push({
+        title,
+        unit: "each",
+        ...(sku ? { sku } : {}),
+        defaultCost,
+        sellingPrice,
+        trackStock,
+        ...(trackStock ? { stockQuantity, reorderLevel } : {}),
+      });
+    }
+    if (!parsed.length) {
+      throw new Error("No valid product rows found. Use format: Name, SKU, Cost, Price, Stock, Reorder");
+    }
+    const added = await store.bulkImportProducts(parsed);
+    if (added === 0) {
+      csvError.value = "All listed products already exist or catalog limit was reached.";
+      return;
+    }
+    csvText.value = "";
+    csvDialogOpen.value = false;
+  } catch (reason) {
+    csvError.value = friendlyError(reason);
+  } finally {
+    csvImporting.value = false;
   }
 }
 

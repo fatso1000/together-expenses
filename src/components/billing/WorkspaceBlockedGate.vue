@@ -127,6 +127,18 @@
             </Message>
 
             <div class="flex flex-wrap items-center gap-2.5">
+              <Button
+                v-if="status !== 'archived'"
+                type="button"
+                severity="primary"
+                class="min-h-11 inline-flex items-center gap-2"
+                :disabled="stripeBusy"
+                @click="payWithStripeNow"
+              >
+                <CreditCard :size="16" />
+                <span>{{ t("billing.payOnlineStripe") }}</span>
+              </Button>
+
               <a
                 v-if="whatsappUrl"
                 :href="whatsappUrl"
@@ -136,7 +148,8 @@
               >
                 <Button
                   type="button"
-                  severity="primary"
+                  severity="secondary"
+                  variant="outlined"
                   class="min-h-11 inline-flex items-center gap-2"
                 >
                   <MessageCircle :size="16" />
@@ -154,6 +167,18 @@
               >
                 <RefreshCw :size="15" :class="{ 'animate-spin': checking }" />
                 <span>{{ t("billing.checkActivationStatus") }}</span>
+              </Button>
+
+              <Button
+                v-if="activeWs?.allowExportWhileBlocked !== false"
+                type="button"
+                severity="secondary"
+                variant="text"
+                class="min-h-11 inline-flex items-center gap-1.5"
+                @click="downloadLocalBackup"
+              >
+                <Download :size="15" />
+                <span>{{ t("billing.exportMyData") }}</span>
               </Button>
 
               <Button
@@ -208,6 +233,8 @@ import { computed, shallowRef } from "vue";
 import {
   Check,
   Copy,
+  CreditCard,
+  Download,
   Languages,
   Lock,
   LogOut,
@@ -221,7 +248,7 @@ import Message from "primevue/message";
 import SupportContactDrawer from "@/components/SupportContactDrawer.vue";
 import { useAuth } from "@/stores/auth";
 import { useWorkspace } from "@/stores/workspace";
-import { useExpenses } from "@/stores/expenses";
+import { useExpenses, friendlyError } from "@/stores/expenses";
 import { buildWhatsappSupportUrl, isWorkspaceHardBlocked } from "@/lib/saas-types";
 import { money } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
@@ -236,6 +263,7 @@ const store = useExpenses();
 const { t, locale, toggleLocale } = useI18n();
 
 const checking = shallowRef(false);
+const stripeBusy = shallowRef(false);
 const copied = shallowRef(false);
 const statusNotice = shallowRef("");
 const supportOpen = shallowRef(false);
@@ -273,6 +301,9 @@ const heading = computed(() => {
 });
 
 const subtitle = computed(() => {
+  if (activeWs.value?.blockClientMessage) {
+    return activeWs.value.blockClientMessage;
+  }
   if (status.value === "pending_payment") {
     return t("billing.gatePendingSubtitle");
   }
@@ -322,6 +353,35 @@ async function checkStatus() {
     }
   } finally {
     checking.value = false;
+  }
+}
+
+async function payWithStripeNow() {
+  stripeBusy.value = true;
+  statusNotice.value = "";
+  try {
+    const url = await workspace.startStripeCheckout();
+    window.location.assign(url);
+  } catch (reason) {
+    statusNotice.value = friendlyError(reason);
+  } finally {
+    stripeBusy.value = false;
+  }
+}
+
+function downloadLocalBackup() {
+  try {
+    const payload = JSON.stringify(store.data, null, 2);
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(activeWs.value?.name || "workspace").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-backup.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    statusNotice.value = t("billing.exportSuccessNotice");
+  } catch (reason) {
+    statusNotice.value = friendlyError(reason);
   }
 }
 

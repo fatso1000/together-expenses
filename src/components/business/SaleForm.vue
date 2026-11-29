@@ -50,8 +50,32 @@
         />
       </div>
 
-      <!-- Itemized Sale Catalog Builder -->
+      <!-- Itemized Sale Catalog Builder (with Counter Quick-Tap Tiles) -->
       <div v-else class="space-y-3">
+        <!-- Quick-Tap Catalog Grid for fast counter POS -->
+        <div v-if="store.products.length" class="space-y-1.5">
+          <span class="block text-[11px] font-semibold uppercase tracking-wider text-muted">
+            {{ t("business.sales.quickTapCatalog") }}
+          </span>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-0.5">
+            <Button
+              v-for="prod in store.products.slice(0, 18)"
+              :key="prod.id"
+              type="button"
+              severity="secondary"
+              variant="outlined"
+              size="small"
+              class="flex! flex-col! items-start! justify-between! gap-0.5! p-2.5! rounded-xl! text-left!"
+              @click="quickTapProduct(prod)"
+            >
+              <span class="text-xs font-semibold text-text truncate w-full">{{ prod.title }}</span>
+              <span class="text-[11px] font-heading tabular-nums text-accent">
+                {{ money(prod.sellingPrice ?? 0, "NZD") }}
+              </span>
+            </Button>
+          </div>
+        </div>
+
         <div class="flex items-center justify-between gap-2">
           <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">
             {{ t("business.sales.itemsSold") }}
@@ -158,6 +182,31 @@
             optionValue="value"
             fluid
           />
+        </div>
+      </div>
+
+      <!-- Cash Change Calculator (when Cash payment selected) -->
+      <div
+        v-if="paymentMethod === 'cash' && computedSaleTotalCents > 0"
+        class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end"
+      >
+        <div class="flex flex-col gap-1">
+          <label for="sale-cash-tendered" class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+            {{ t("business.sales.cashTendered") }} (NZD)
+          </label>
+          <InputText
+            id="sale-cash-tendered"
+            v-model="cashTenderedText"
+            inputmode="decimal"
+            placeholder="0.00"
+            fluid
+          />
+        </div>
+        <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
+          <span class="text-muted">{{ t("business.sales.changeDue") }}</span>
+          <strong class="text-base font-bold font-heading tabular-nums text-accent">
+            {{ money(cashChangeDueCents, "NZD") }}
+          </strong>
         </div>
       </div>
 
@@ -320,6 +369,7 @@ import { useI18n } from "@/lib/i18n";
 import type {
   PaymentMethod,
   PaymentStatus,
+  Product,
   SaleEntry,
   SaleItem,
 } from "@/lib/types";
@@ -385,6 +435,7 @@ const gstIncluded = shallowRef<boolean>(
   props.existing?.gstIncluded ?? Boolean(store.profile.gstRegistered),
 );
 const note = shallowRef(props.existing?.note ?? "");
+const cashTenderedText = shallowRef("");
 const busy = shallowRef(false);
 const failure = shallowRef("");
 
@@ -434,6 +485,23 @@ function syncAccountToPaymentMethod() {
     const digAcc = store.activeAccountsList.find((a) => a.kind === "digital");
     if (digAcc) accountId.value = digAcc.id;
   }
+}
+
+function quickTapProduct(product: Product) {
+  const existingRow = lineItems.value.find((r) => r.productId === product.id);
+  if (existingRow) {
+    const nextQty = (Number(existingRow.qtyText) || 0) + 1;
+    existingRow.qtyText = String(nextQty);
+    return;
+  }
+  lineItems.value.push({
+    id: crypto.randomUUID(),
+    productId: product.id,
+    title: product.title,
+    qtyText: "1",
+    priceText: product.sellingPrice ? (product.sellingPrice / 100).toFixed(2) : "0.00",
+    unitCost: product.defaultCost ?? 0,
+  });
 }
 
 function addLineItem() {
@@ -492,6 +560,16 @@ const computedSaleTotalCents = computed(() => {
   }
   try {
     return parseOptionalMoney(quickAmountText.value);
+  } catch {
+    return 0;
+  }
+});
+
+const cashChangeDueCents = computed(() => {
+  if (!cashTenderedText.value.trim()) return 0;
+  try {
+    const tendered = parseOptionalMoney(cashTenderedText.value);
+    return Math.max(0, tendered - computedSaleTotalCents.value);
   } catch {
     return 0;
   }

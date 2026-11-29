@@ -160,6 +160,12 @@
           >
             {{ t("onboarding.businessClosedNotice") }}
           </p>
+          <p
+            v-else
+            class="text-xs text-accent m-0 pt-2 border-t border-white/8 leading-relaxed font-medium"
+          >
+            {{ t("onboarding.businessTrialPitch", { days: workspace.platformConfig.defaultTrialDays || 30, price: lowestBusinessPriceLabel }) }}
+          </p>
         </div>
 
         <a
@@ -273,7 +279,8 @@ import Message from "primevue/message";
 import { useAuth } from "@/stores/auth";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { useWorkspace } from "@/stores/workspace";
-import { buildWhatsappSupportUrl } from "@/lib/saas-types";
+import { buildWhatsappSupportUrl, DEFAULT_PRICING_PLANS } from "@/lib/saas-types";
+import { money } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
 
 const emit = defineEmits<{
@@ -314,6 +321,14 @@ const isBusinessPaymentRequired = computed(
     !workspace.isPlatformOwner &&
     workspace.businessModePolicy === "require_payment",
 );
+
+const lowestBusinessPriceLabel = computed(() => {
+  const pool = workspace.enabledPricingPlans.length
+    ? workspace.enabledPricingPlans
+    : [...DEFAULT_PRICING_PLANS];
+  const minCents = Math.min(...pool.map((p) => p.monthlyPriceCents));
+  return money(minCents, "NZD");
+});
 
 const whatsappUrl = computed(() =>
   buildWhatsappSupportUrl({

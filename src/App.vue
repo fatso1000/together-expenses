@@ -312,6 +312,26 @@
           <span class="text-xs">{{ workspace.activeWorkspace.supportBanner.message }}</span>
         </Message>
 
+        <!-- Business Trial Countdown / Past-Due / Read-Only Action Banner -->
+        <Message
+          v-if="businessLifecycleBanner"
+          :severity="businessLifecycleBanner.severity"
+          :closable="false"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 w-full text-xs">
+            <span>{{ businessLifecycleBanner.message }}</span>
+            <Button
+              v-if="route.path !== '/settings/billing' && workspace.can('manage_billing')"
+              type="button"
+              size="small"
+              severity="primary"
+              @click="router.push('/settings/billing')"
+            >
+              {{ t("billing.activatePlanCta") }}
+            </Button>
+          </div>
+        </Message>
+
         <div
           v-if="
             !route.path.startsWith('/settings') &&
@@ -581,6 +601,42 @@ async function exitImpersonationToAdmin() {
   workspace.exitImpersonation();
   await router.push("/admin");
 }
+
+const businessLifecycleBanner = computed<{
+  severity: "info" | "warn" | "error";
+  message: string;
+} | null>(() => {
+  const ws = workspace.activeWorkspace;
+  if (!ws || ws.mode !== "business" || workspace.impersonation) return null;
+  if (ws.lifecycleStatus === "read_only") {
+    return {
+      severity: "error",
+      message: t("billing.bannerReadOnlyTitle") + " — " + t("billing.bannerReadOnlyDetail"),
+    };
+  }
+  if (ws.lifecycleStatus === "paused") {
+    return {
+      severity: "warn",
+      message: t("billing.bannerPausedDetail"),
+    };
+  }
+  if (ws.lifecycleStatus === "past_due") {
+    return {
+      severity: "warn",
+      message: t("billing.bannerOverdueTitle", { days: ws.billing.overdueDays || 1 }),
+    };
+  }
+  if (ws.lifecycleStatus === "trial" && workspace.isTrialEndingSoon && workspace.trialDaysRemaining !== null) {
+    return {
+      severity: workspace.trialDaysRemaining <= 3 ? "warn" : "info",
+      message: t("billing.trialCountdownBanner", {
+        days: workspace.trialDaysRemaining,
+        plan: ws.billing.planName,
+      }),
+    };
+  }
+  return null;
+});
 const route = useRoute();
 const router = useRouter();
 const toast = useToast();

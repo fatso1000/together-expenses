@@ -3,11 +3,17 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { useAuth } from "@/stores/auth";
 import {
   DEFAULT_PLATFORM_CONFIG,
+  TRIAL_TERMS_VERSION,
+  getPlanAnnualPriceCents,
+  getPlanForBusinessSize,
+  getTrialDaysRemaining,
   hasStorePermission,
   isWorkspaceHardBlocked,
   isWorkspaceWriteBlocked,
+  resolveWorkspaceFeatures,
   type AiUsageMonth,
   type AuditLogEntry,
+  type BillingInterval,
   type BillingPlan,
   type BusinessModePolicy,
   type EmailLogEntry,
@@ -19,9 +25,11 @@ import {
   type SupportTicket,
   type UserMembershipSummary,
   type UserProfileDocument,
+  type WorkspaceAdminNote,
   type WorkspaceBanner,
   type WorkspaceBilling,
   type WorkspaceDocument,
+  type WorkspaceFeatureFlags,
   type WorkspaceInvite,
   type WorkspaceLifecycleStatus,
   type WorkspaceMember,
@@ -39,6 +47,7 @@ import {
   fetchAllWorkspaces,
   fetchPlatformEmailLogs,
   fetchPlatformSupportTickets,
+  fetchWorkspaceAdminNote,
   fetchWorkspaceAiUsage,
   fetchWorkspaceAuditLogs,
   fetchWorkspaceDoc,
@@ -53,13 +62,17 @@ import {
   removeWorkspaceMember,
   revokeWorkspaceInvite,
   savePlatformConfig,
+  saveWorkspaceAdminNote,
+  subscribeWorkspaceDoc,
   updateSupportTicketStatus,
   updateWorkspaceAdminControl,
   updateWorkspaceMemberRole,
+  updateWorkspaceMemberStatus,
   updateWorkspaceNotificationPrefs,
   upsertUserProfile,
 } from "@/lib/workspace-cloud";
-import type { AppData, AppMode } from "@/lib/types";
+import type { AppData, AppMode, BusinessSize } from "@/lib/types";
+import type { Unsubscribe } from "firebase/firestore";
 import { today } from "@/lib/finance";
 import { setManagedAiRuntimeContext } from "@/lib/ai-provider";
 
@@ -95,6 +108,31 @@ export const useWorkspace = defineStore("workspace", () => {
   const busy = shallowRef(false);
   const error = shallowRef("");
   const lastLoadedAppData = ref<AppData | null>(null);
+  let activeWorkspaceUnsub: Unsubscribe | null = null;
+
+  function detachWorkspaceListener() {
+    if (activeWorkspaceUnsub) {
+      activeWorkspaceUnsub();
+      activeWorkspaceUnsub = null;
+    }
+  }
+
+  function attachWorkspaceListener(workspaceId: string) {
+    detachWorkspaceListener();
+    try {
+      activeWorkspaceUnsub = subscribeWorkspaceDoc(workspaceId, (fresh) => {
+        if (!fresh) return;
+        if (activeWorkspace.value?.id === workspaceId) {
+          activeWorkspace.value = fresh;
+        }
+        allWorkspaces.value = allWorkspaces.value.map((ws) =>
+          ws.id === workspaceId ? fresh : ws,
+        );
+      });
+    } catch {
+      // Non-fatal in offline/test environments
+    }
+  }
 
   const memberships = computed<UserMembershipSummary[]>(() =>
     Object.values(userProfile.value?.memberships ?? {}),
@@ -175,13 +213,50 @@ export const useWorkspace = defineStore("workspace", () => {
       return "This workspace has been archived. Contact support if you need access restored.";
     }
     if (activeWorkspace.value?.lifecycleStatus === "read_only") {
-      return "This workspace is in Read-Only grace mode due to an overdue invoice. Pay the open invoice or contact support.";
+      return "This workspace is in Read-Only grace mode due to an overdue invoice or ended trial. Subscribe or settle your balance to restore editing.";
+    }
+    if (activeWorkspace.value?.lifecycleStatus === "paused") {
+      return "This workspace is currently paused. Contact support or resume your subscription to edit records.";
     }
     if (activeRole.value === "viewer") {
       return "Your role is Viewer (read-only). Contact a store admin to edit records.";
     }
     return "";
   });
+
+  const trialDaysRemaining = computed<number | null>(() => {
+    if (activeWorkspace.value?.lifecycleStatus !== "trial") return null;
+    return getTrialDaysRemaining(activeWorkspace.value.billing.trialEndsAt);
+  });
+
+  const isTrialEndingSoon = computed<boolean>(
+    () => trialDaysRemaining.value !== null && trialDaysRemaining.value <= 10,
+  );
+
+  const activeFeatures = computed<WorkspaceFeatureFlags>(() =>
+    resolveWorkspaceFeatures(activeWorkspace.value),
+  );
+
+  function isFeatureEnabled(feature: keyof WorkspaceFeatureFlags): boolean {
+    if (!activeWorkspace.value || activeWorkspace.value.mode !== "business") return true;
+    return activeFeatures.value[feature];
+  }
+
+  const canAddMember = computed<boolean>(() => {
+    if (!activeWorkspace.value || isPlatformOwner.value) return true;
+    const max = activeWorkspace.value.quotas?.maxUsers ?? 5;
+    const activeCount = members.value.filter((m) => m.status === "active").length;
+    const pendingCount = invites.value.filter((i) => i.status === "pending").length;
+    return activeCount + pendingCount < max;
+  });
+
+  function canAddProduct(currentProductCount: number): boolean {
+    if (!activeWorkspace.value || activeWorkspace.value.mode !== "business" || isPlatformOwner.value) {
+      return true;
+    }
+    const max = activeWorkspace.value.quotas?.maxProducts ?? 1000;
+    return currentProductCount < max;
+  }
 
   const overdueInvoices = computed(() =>
     invoices.value.filter((inv) => inv.status === "overdue"),
@@ -270,6 +345,7 @@ export const useWorkspace = defineStore("workspace", () => {
         throw new Error("Workspace not found or access denied.");
       }
       activeWorkspace.value = ws;
+      attachWorkspaceListener(workspaceId);
       if (typeof localStorage !== "undefined" && !impersonation.value) {
         localStorage.setItem(ACTIVE_WORKSPACE_KEY, workspaceId);
       }
@@ -301,8 +377,11 @@ export const useWorkspace = defineStore("workspace", () => {
 
   async function createNewWorkspaceFromData(params: {
     initialData: AppData;
+    businessSize?: BusinessSize;
     planId?: string;
+    billingInterval?: BillingInterval;
     billingEmail?: string;
+    trialTermsAccepted?: boolean;
   }): Promise<WorkspaceDocument> {
     if (!auth.isAuthenticated) {
       throw new Error("Sign in first to create a cloud workspace.");
@@ -310,25 +389,74 @@ export const useWorkspace = defineStore("workspace", () => {
     if (auth.needsEmailVerification) {
       throw new Error("Verify your email address before creating a cloud workspace.");
     }
-    const plan = platformConfig.value.pricingPlans.find(
-      (p) => p.id === params.planId,
-    );
-    const created = await createCloudWorkspace({
-      ownerUid: auth.user.uid,
-      ownerEmail: auth.user.email ?? "",
-      ownerDisplayName: auth.user.displayName ?? "",
-      initialData: params.initialData,
-      planId: plan?.id,
-      planName: plan?.name,
-      monthlyBaseCents: plan?.monthlyPriceCents,
-      maxUsers: plan?.maxUsers,
-      maxProducts: plan?.maxProducts,
-      billingEmail: params.billingEmail,
-      trialDays: plan?.trialDays ?? platformConfig.value.defaultTrialDays,
-      graceDays: platformConfig.value.defaultGraceDays,
-      businessModePolicy: businessModePolicy.value,
-      isPlatformOwner: isPlatformOwner.value,
-    });
+    const mode = params.initialData.profile?.mode ?? "personal";
+    const plan =
+      platformConfig.value.pricingPlans.find((p) => p.id === params.planId) ??
+      (mode === "business"
+        ? getPlanForBusinessSize(params.businessSize, platformConfig.value.pricingPlans)
+        : undefined);
+
+    let created: WorkspaceDocument | null = null;
+    if (mode === "business") {
+      try {
+        const res = await callCloudFunction<
+          Record<string, unknown>,
+          { workspace: WorkspaceDocument; alreadyUsedTrial?: boolean }
+        >("provisionBusinessWorkspace", {
+          name: params.initialData.profile?.name?.trim() || "My NZ Business",
+          businessType: params.initialData.profile?.businessType ?? "retail",
+          businessSize: params.businessSize ?? params.initialData.profile?.businessSize ?? "small",
+          regionCode: params.initialData.profile?.regionCode ?? "NZ",
+          baseCurrency: params.initialData.profile?.baseCurrency ?? "NZD",
+          planId: plan?.id,
+          billingInterval: params.billingInterval ?? "month",
+          billingEmail: params.billingEmail,
+          trialTermsAccepted: Boolean(params.trialTermsAccepted),
+          trialTermsVersion: TRIAL_TERMS_VERSION,
+        });
+        if (res?.workspace?.id) {
+          created = res.workspace;
+          await pushWorkspaceAppData(created.id, params.initialData, undefined);
+        }
+      } catch (err) {
+        // Re-throw explicit business/validation errors from the Cloud Function;
+        // fall back to direct creation only when the function endpoint is unavailable in local dev.
+        const msg = err instanceof Error ? err.message : "";
+        if (
+          msg.includes("30-day free trial terms") ||
+          msg.includes("invite-only") ||
+          msg.includes("Verify your email")
+        ) {
+          throw err;
+        }
+      }
+    }
+
+    if (!created) {
+      created = await createCloudWorkspace({
+        ownerUid: auth.user.uid,
+        ownerEmail: auth.user.email ?? "",
+        ownerDisplayName: auth.user.displayName ?? "",
+        initialData: params.initialData,
+        businessSize: params.businessSize ?? params.initialData.profile?.businessSize,
+        planId: plan?.id,
+        planName: plan?.name,
+        billingInterval: params.billingInterval,
+        monthlyBaseCents: plan?.monthlyPriceCents,
+        annualBaseCents: plan ? getPlanAnnualPriceCents(plan) : undefined,
+        maxUsers: plan?.maxUsers,
+        maxProducts: plan?.maxProducts,
+        includedAiRequests: plan?.includedAiRequests,
+        defaultFeatures: plan?.defaultFeatures,
+        billingEmail: params.billingEmail,
+        trialDays: plan?.trialDays ?? platformConfig.value.defaultTrialDays,
+        graceDays: platformConfig.value.defaultGraceDays,
+        trialTermsAccepted: params.trialTermsAccepted,
+        businessModePolicy: businessModePolicy.value,
+        isPlatformOwner: isPlatformOwner.value,
+      });
+    }
+
     if (userProfile.value) {
       userProfile.value = {
         ...userProfile.value,
@@ -346,6 +474,7 @@ export const useWorkspace = defineStore("workspace", () => {
       };
     }
     activeWorkspace.value = created;
+    attachWorkspaceListener(created.id);
     lastLoadedAppData.value = params.initialData;
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(ACTIVE_WORKSPACE_KEY, created.id);
@@ -388,6 +517,12 @@ export const useWorkspace = defineStore("workspace", () => {
   // Team Management
   async function inviteMember(email: string, role: StoreRole) {
     if (!activeWorkspace.value) throw new Error("No active workspace.");
+    if (!canAddMember.value) {
+      const limit = activeWorkspace.value.quotas?.maxUsers ?? 5;
+      throw new Error(
+        `Team seat limit reached (${limit} users on ${activeWorkspace.value.billing.planName}). Upgrade your plan in Settings → Billing to add more staff.`,
+      );
+    }
     busy.value = true;
     try {
       const invite = await createWorkspaceInvite({
@@ -588,12 +723,65 @@ export const useWorkspace = defineStore("workspace", () => {
     }
   }
 
+  // =========================================================================
+  // Stripe Subscription Checkout & Customer Portal
+  // =========================================================================
+
+  async function startStripeCheckout(params?: {
+    planId?: string;
+    interval?: BillingInterval;
+  }): Promise<string> {
+    if (!activeWorkspace.value) throw new Error("No active workspace.");
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://expenses-tracker-fec08.web.app";
+    const result = await callCloudFunction<
+      {
+        workspaceId: string;
+        planId?: string;
+        interval: BillingInterval;
+        successUrl: string;
+        cancelUrl: string;
+      },
+      { url: string; sessionId: string }
+    >("createStripeCheckoutSession", {
+      workspaceId: activeWorkspace.value.id,
+      planId: params?.planId ?? activeWorkspace.value.billing.planId,
+      interval: params?.interval ?? activeWorkspace.value.billing.billingInterval ?? "month",
+      successUrl: `${origin}/#/settings/billing?checkout=success`,
+      cancelUrl: `${origin}/#/settings/billing?checkout=cancelled`,
+    });
+    if (!result?.url) {
+      throw new Error("Could not create Stripe Checkout session.");
+    }
+    return result.url;
+  }
+
+  async function openStripePortal(): Promise<string> {
+    if (!activeWorkspace.value) throw new Error("No active workspace.");
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://expenses-tracker-fec08.web.app";
+    const result = await callCloudFunction<
+      { workspaceId: string; returnUrl: string },
+      { url: string }
+    >("createStripePortalSession", {
+      workspaceId: activeWorkspace.value.id,
+      returnUrl: `${origin}/#/settings/billing`,
+    });
+    if (!result?.url) {
+      throw new Error("Could not open Stripe billing portal.");
+    }
+    return result.url;
+  }
+
   async function adminUpdateWorkspace(
     workspaceId: string,
     patch: {
       mode?: AppMode;
+      businessSize?: BusinessSize;
       ownerUid?: string;
       lifecycleStatus?: WorkspaceLifecycleStatus;
+      blockReason?: string | null;
+      blockClientMessage?: string | null;
+      allowExportWhileBlocked?: boolean;
+      featureFlags?: Partial<WorkspaceFeatureFlags>;
       billing?: Partial<WorkspaceBilling>;
       quotas?: Partial<WorkspaceQuotas>;
       managedAi?: Partial<ManagedAiConfig>;
@@ -612,7 +800,12 @@ export const useWorkspace = defineStore("workspace", () => {
       return {
         ...ws,
         ...(patch.mode ? { mode: patch.mode } : {}),
+        ...(patch.businessSize ? { businessSize: patch.businessSize } : {}),
         ...(patch.lifecycleStatus ? { lifecycleStatus: patch.lifecycleStatus } : {}),
+        ...(patch.blockReason !== undefined ? { blockReason: patch.blockReason } : {}),
+        ...(patch.blockClientMessage !== undefined ? { blockClientMessage: patch.blockClientMessage } : {}),
+        ...(patch.allowExportWhileBlocked !== undefined ? { allowExportWhileBlocked: patch.allowExportWhileBlocked } : {}),
+        ...(patch.featureFlags ? { featureFlags: { ...(ws.featureFlags ?? {}), ...patch.featureFlags } } : {}),
         ...(patch.supportBanner !== undefined ? { supportBanner: patch.supportBanner } : {}),
         billing: patch.billing ? { ...ws.billing, ...patch.billing } : ws.billing,
         quotas: patch.quotas ? { ...ws.quotas, ...patch.quotas } : ws.quotas,
@@ -624,6 +817,213 @@ export const useWorkspace = defineStore("workspace", () => {
       const updated = allWorkspaces.value.find((w) => w.id === workspaceId);
       if (updated) activeWorkspace.value = updated;
     }
+  }
+
+  async function adminExtendTrial(workspaceId: string, extraDays: number): Promise<number> {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    const ws = allWorkspaces.value.find((w) => w.id === workspaceId) ?? (await fetchWorkspaceDoc(workspaceId));
+    if (!ws) throw new Error("Workspace not found.");
+    const baseMs = Math.max(Date.now(), ws.billing.trialEndsAt ?? Date.now());
+    const nextTrialEndsAt = baseMs + extraDays * 24 * 60 * 60 * 1000;
+    const nextInvoiceDate = new Date(nextTrialEndsAt).toISOString().slice(0, 10);
+
+    await adminUpdateWorkspace(workspaceId, {
+      lifecycleStatus: "trial",
+      blockReason: null,
+      blockClientMessage: null,
+      billing: {
+        trialEndsAt: nextTrialEndsAt,
+        trialExtendedCount: (ws.billing.trialExtendedCount ?? 0) + 1,
+        nextInvoiceDate,
+        overdueDays: 0,
+      },
+    });
+    await callCloudFunction("adminManageStripeSubscription", {
+      workspaceId,
+      action: "extend_trial",
+      trialEndTimestamp: nextTrialEndsAt,
+    }).catch(() => {});
+    await appendAuditLog({
+      workspaceId,
+      actorUid: auth.user.uid,
+      actorEmail: auth.user.email ?? "platform_owner",
+      action: "admin_extend_trial",
+      targetType: "billing",
+      summary: `Extended free trial by +${extraDays} days (ends ${nextInvoiceDate})`,
+    });
+    return nextTrialEndsAt;
+  }
+
+  async function adminBlockWorkspace(params: {
+    workspaceId: string;
+    status: "suspended" | "pending_payment" | "read_only" | "paused";
+    blockReason?: string;
+    blockClientMessage?: string;
+    allowExportWhileBlocked?: boolean;
+  }) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await adminUpdateWorkspace(params.workspaceId, {
+      lifecycleStatus: params.status,
+      blockReason: params.blockReason?.trim() || null,
+      blockClientMessage: params.blockClientMessage?.trim() || null,
+      allowExportWhileBlocked: params.allowExportWhileBlocked ?? true,
+    });
+    if (params.status === "paused") {
+      await callCloudFunction("adminManageStripeSubscription", {
+        workspaceId: params.workspaceId,
+        action: "pause",
+      }).catch(() => {});
+    }
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorUid: auth.user.uid,
+      actorEmail: auth.user.email ?? "platform_owner",
+      action: `admin_set_${params.status}`,
+      targetType: "workspace",
+      summary: `Set workspace status to ${params.status}${params.blockReason ? ` (${params.blockReason})` : ""}`,
+    });
+  }
+
+  async function adminEnableWorkspace(
+    workspaceId: string,
+    targetStatus: "active" | "complimentary" = "active",
+  ) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await adminUpdateWorkspace(workspaceId, {
+      lifecycleStatus: targetStatus,
+      blockReason: null,
+      blockClientMessage: null,
+      billing: {
+        overdueDays: 0,
+        ...(targetStatus === "complimentary"
+          ? { billingProvider: "complimentary", monthlyBaseCents: 0 }
+          : {}),
+      },
+    });
+    if (targetStatus === "active") {
+      await callCloudFunction("adminManageStripeSubscription", {
+        workspaceId,
+        action: "resume",
+      }).catch(() => {});
+    }
+    await appendAuditLog({
+      workspaceId,
+      actorUid: auth.user.uid,
+      actorEmail: auth.user.email ?? "platform_owner",
+      action: "admin_enable_workspace",
+      targetType: "workspace",
+      summary: `Enabled workspace (${targetStatus})`,
+    });
+  }
+
+  async function adminGeneratePaymentLink(params: {
+    workspaceId: string;
+    planId?: string;
+    interval?: BillingInterval;
+  }): Promise<string> {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://expenses-tracker-fec08.web.app";
+    const res = await callCloudFunction<
+      {
+        workspaceId: string;
+        planId?: string;
+        interval: BillingInterval;
+        returnOrigin: string;
+      },
+      { url: string }
+    >("adminGeneratePaymentLink", {
+      workspaceId: params.workspaceId,
+      planId: params.planId,
+      interval: params.interval ?? "month",
+      returnOrigin: origin,
+    });
+    if (!res?.url) throw new Error("Could not generate Stripe payment link.");
+    return res.url;
+  }
+
+  async function adminFetchProjectDetails(workspaceId: string): Promise<{
+    members: WorkspaceMember[];
+    invites: WorkspaceInvite[];
+    invoices: StoreInvoice[];
+    auditLogs: AuditLogEntry[];
+    aiUsage: AiUsageMonth | null;
+    adminNote: WorkspaceAdminNote | null;
+  }> {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    const currentMonth = today().slice(0, 7);
+    const [wsMembers, wsInvites, wsInvoices, wsAudit, wsAiUsage, adminNote] =
+      await Promise.all([
+        fetchWorkspaceMembers(workspaceId).catch(() => []),
+        fetchWorkspaceInvites(workspaceId).catch(() => []),
+        fetchWorkspaceInvoices(workspaceId).catch(() => []),
+        fetchWorkspaceAuditLogs(workspaceId).catch(() => []),
+        fetchWorkspaceAiUsage(workspaceId, currentMonth).catch(() => null),
+        fetchWorkspaceAdminNote(workspaceId).catch(() => null),
+      ]);
+    return {
+      members: wsMembers,
+      invites: wsInvites,
+      invoices: wsInvoices,
+      auditLogs: wsAudit,
+      aiUsage: wsAiUsage,
+      adminNote,
+    };
+  }
+
+  async function adminSaveWorkspaceNote(note: Omit<WorkspaceAdminNote, "updatedAt" | "updatedByUid">) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await saveWorkspaceAdminNote({
+      ...note,
+      updatedAt: Date.now(),
+      updatedByUid: auth.user.uid,
+    });
+  }
+
+  async function adminSetMemberStatus(
+    workspaceId: string,
+    memberUid: string,
+    status: "active" | "disabled",
+  ) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    await updateWorkspaceMemberStatus(workspaceId, memberUid, status);
+  }
+
+  async function adminCreateClientWorkspace(params: {
+    name: string;
+    ownerEmail: string;
+    businessType: string;
+    businessSize: BusinessSize;
+    planId: string;
+    initialStatus: "trial" | "active" | "pending_payment" | "complimentary";
+    trialDays: number;
+    sendInviteEmail: boolean;
+  }): Promise<WorkspaceDocument> {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    const res = await callCloudFunction<typeof params, { workspace: WorkspaceDocument }>(
+      "adminCreateClientWorkspace",
+      params,
+    );
+    if (res?.workspace) {
+      allWorkspaces.value = [res.workspace, ...allWorkspaces.value];
+      return res.workspace;
+    }
+    throw new Error("Could not provision client workspace.");
+  }
+
+  async function adminTransferOwnership(workspaceId: string, newOwnerEmail: string) {
+    if (!isPlatformOwner.value) throw new Error("Platform Owner access required.");
+    const res = await callCloudFunction<
+      { workspaceId: string; newOwnerEmail: string },
+      { ok: boolean; newOwnerUid: string; newOwnerEmail: string }
+    >("adminTransferOwnership", { workspaceId, newOwnerEmail });
+    if (res?.ok) {
+      allWorkspaces.value = allWorkspaces.value.map((ws) =>
+        ws.id === workspaceId
+          ? { ...ws, ownerUid: res.newOwnerUid, ownerEmail: res.newOwnerEmail }
+          : ws,
+      );
+    }
+    return res;
   }
 
   async function adminAssignUser(params: {
@@ -855,6 +1255,7 @@ export const useWorkspace = defineStore("workspace", () => {
       if (authenticated) {
         void bootstrapForAuthenticatedUser();
       } else {
+        detachWorkspaceListener();
         userProfile.value = null;
         activeWorkspace.value = null;
         impersonation.value = null;
@@ -879,6 +1280,12 @@ export const useWorkspace = defineStore("workspace", () => {
     enabledPricingPlans,
     isWriteBlocked,
     writeBlockedReason,
+    trialDaysRemaining,
+    isTrialEndingSoon,
+    activeFeatures,
+    isFeatureEnabled,
+    canAddMember,
+    canAddProduct,
     impersonation,
     members,
     invites,
@@ -913,7 +1320,18 @@ export const useWorkspace = defineStore("workspace", () => {
     enterImpersonation,
     toggleImpersonationWrite,
     exitImpersonation,
+    startStripeCheckout,
+    openStripePortal,
     adminUpdateWorkspace,
+    adminExtendTrial,
+    adminBlockWorkspace,
+    adminEnableWorkspace,
+    adminGeneratePaymentLink,
+    adminFetchProjectDetails,
+    adminSaveWorkspaceNote,
+    adminSetMemberStatus,
+    adminCreateClientWorkspace,
+    adminTransferOwnership,
     adminAssignUser,
     adminCreateAndSendInvoice,
     adminRecordClientPayment,

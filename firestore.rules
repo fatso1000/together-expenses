@@ -42,7 +42,7 @@ service cloud.firestore {
       return isVerified()
         && isActiveMember(workspaceId)
         && memberRole(workspaceId) in ['store_owner', 'store_admin', 'manager', 'staff']
-        && !(get(workspacePath(workspaceId)).data.lifecycleStatus in ['pending_payment', 'read_only', 'suspended', 'archived']);
+        && !(get(workspacePath(workspaceId)).data.lifecycleStatus in ['pending_payment', 'read_only', 'paused', 'suspended', 'archived']);
     }
 
     // =========================================================================
@@ -68,10 +68,13 @@ service cloud.firestore {
       allow create: if isPlatformOwner()
         || (isVerified()
           && request.resource.data.ownerUid == request.auth.uid
-          && request.resource.data.managedAi.enabled == false);
+          && request.resource.data.managedAi.enabled == false
+          && (request.resource.data.mode == 'personal'
+            || (request.resource.data.mode == 'business'
+              && request.resource.data.lifecycleStatus in ['trial', 'pending_payment'])));
       // Store owners/admins may update operational settings & notification prefs,
       // but ONLY Platform Owner (or Admin SDK Functions) can modify mode, lifecycleStatus,
-      // managedAi, quotas, supportBanner, ownerUid, or base billing plan/fees.
+      // managedAi, quotas, supportBanner, ownerUid, featureFlags, block metadata, or base billing plan/fees.
       allow update: if isPlatformOwner()
         || (isVerified()
           && isStoreAdminOrOwner(workspaceId)
@@ -81,7 +84,12 @@ service cloud.firestore {
             'managedAi',
             'quotas',
             'supportBanner',
-            'ownerUid'
+            'ownerUid',
+            'featureFlags',
+            'blockReason',
+            'blockClientMessage',
+            'allowExportWhileBlocked',
+            'businessSize'
           ])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['billing'])
             || request.resource.data.billing.diff(resource.data.billing).affectedKeys().hasOnly(['billingEmail'])));
@@ -170,6 +178,18 @@ service cloud.firestore {
     }
 
     match /platform/emailLogs/entries/{logId} {
+      allow read, write: if isPlatformOwner();
+    }
+
+    match /platform/workspaceNotes/entries/{workspaceId} {
+      allow read, write: if isPlatformOwner();
+    }
+
+    match /platform/stripeEvents/entries/{eventId} {
+      allow read, write: if isPlatformOwner();
+    }
+
+    match /platform/trialRegistry/entries/{entryId} {
       allow read, write: if isPlatformOwner();
     }
 

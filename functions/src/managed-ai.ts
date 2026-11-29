@@ -55,7 +55,7 @@ export const managedAiGenerate = onCall(
 
     const ws = wsSnap.data() as Record<string, unknown>;
     const lifecycle = String(ws.lifecycleStatus ?? "active");
-    if (["read_only", "suspended", "archived"].includes(lifecycle) && !isPlatformOwner) {
+    if (["pending_payment", "read_only", "paused", "suspended", "archived"].includes(lifecycle) && !isPlatformOwner) {
       throw new HttpsError(
         "failed-precondition",
         "Managed AI is paused while this workspace is restricted or overdue.",
@@ -91,7 +91,7 @@ export const managedAiGenerate = onCall(
     }
 
     const provider = managedAi.provider ?? "gemini";
-    const model = managedAi.model ?? "gemini-2.5-flash";
+    const model = managedAi.model ?? "gemini-3.5-flash-lite";
     const temperature = typeof payload.temperature === "number" ? payload.temperature : 0.2;
     const jsonMode = payload.jsonMode !== false;
 
