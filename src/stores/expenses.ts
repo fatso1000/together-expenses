@@ -516,13 +516,17 @@ export const useExpenses = defineStore("expenses", () => {
   }
   load();
   const hasLocalData = computed(() => hasAppData(data.value));
-  const showOnboarding = shallowRef<boolean>(
+  const onboardingPending = shallowRef<boolean>(
     shouldShowInitialOnboarding({
       data: data.value,
       syncKey: syncKey.value,
       syncConnected: syncConnected.value,
       completedFlag: localStorage.getItem(onboardingCompletedKey) === "true",
     }),
+  );
+  // Require an authenticated user to access the app; show onboarding whenever logged out.
+  const showOnboarding = computed<boolean>(
+    () => !auth.isAuthenticated || onboardingPending.value,
   );
   if (pendingConnection.value) {
     const targetHash = showOnboarding.value ? "#/" : "#/settings/data";
@@ -539,12 +543,12 @@ export const useExpenses = defineStore("expenses", () => {
       syncConnected.value = false;
       syncKey.value = event.newValue ?? "";
       if (syncKey.value) {
-        showOnboarding.value = false;
+        onboardingPending.value = false;
         void connectDatabase(syncKey.value).catch(() => {});
       }
     }
     if (event.key === onboardingCompletedKey && event.newValue === "true") {
-      showOnboarding.value = false;
+      onboardingPending.value = false;
     }
     if (event.key === storageKey || event.key === null) load();
   });
@@ -597,7 +601,7 @@ export const useExpenses = defineStore("expenses", () => {
   function hydrateFromCloudWorkspace(next: AppData) {
     data.value = parseBackup(JSON.stringify(next));
     syncStatus.value = "Cloud workspace synced";
-    showOnboarding.value = false;
+    onboardingPending.value = false;
   }
 
   watch(
@@ -774,7 +778,7 @@ export const useExpenses = defineStore("expenses", () => {
   }
   function closeOnboarding() {
     markOnboardingCompleted();
-    showOnboarding.value = false;
+    onboardingPending.value = false;
   }
   function skipOnboarding() {
     closeOnboarding();
@@ -938,7 +942,7 @@ export const useExpenses = defineStore("expenses", () => {
       };
     }
 
-    showOnboarding.value = false;
+    onboardingPending.value = false;
     message.value = t("onboarding.setupCompleteToast");
     return {
       syncEnabled: false,
@@ -1433,7 +1437,7 @@ export const useExpenses = defineStore("expenses", () => {
     editor.value = null;
     saleEditor.value = null;
     incomeEditor.value = null;
-    showOnboarding.value = true;
+    onboardingPending.value = true;
     message.value = t("settings.modeResetToast");
   }
 
@@ -1441,7 +1445,7 @@ export const useExpenses = defineStore("expenses", () => {
     const demo = createNzBusinessDemoData(businessName);
     await change((current) => Object.assign(current, demo));
     markOnboardingCompleted();
-    showOnboarding.value = false;
+    onboardingPending.value = false;
     message.value = t("business.demoLoadedToast");
   }
 

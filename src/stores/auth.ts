@@ -36,16 +36,29 @@ export const useAuth = defineStore("auth", () => {
     () => isAuthenticated.value && user.value.platformRole === "platform_owner",
   );
 
+  let authInitialized = !provider.isEnabled;
+
   provider.onAuthStateChanged((nextUser) => {
     user.value = nextUser;
+    if (!authInitialized && nextUser.isAnonymous) {
+      return;
+    }
     status.value = nextUser.isAnonymous ? "guest" : "authenticated";
   });
 
   if (provider.isEnabled) {
-    void provider.init().catch((reason) => {
-      status.value = "guest";
-      error.value = reason instanceof Error ? reason.message : "Auth init failed";
-    });
+    void provider
+      .init()
+      .then((initialUser) => {
+        authInitialized = true;
+        user.value = initialUser;
+        status.value = initialUser.isAnonymous ? "guest" : "authenticated";
+      })
+      .catch((reason) => {
+        authInitialized = true;
+        status.value = "guest";
+        error.value = reason instanceof Error ? reason.message : "Auth init failed";
+      });
   }
 
   function startVerificationCooldown(seconds = 60) {

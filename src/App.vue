@@ -1,9 +1,18 @@
 <template>
-  <OnboardingFlow
-    v-if="store.showOnboarding"
-    :background-style="appBackgroundStyle"
-  />
-  <SidebarLayout v-else class="max-h-svh relative!" :style="appBackgroundStyle">
+  <div
+    v-if="auth.status === 'loading'"
+    class="min-h-svh w-full flex items-center justify-center"
+    :style="appBackgroundStyle"
+    aria-busy="true"
+  >
+    <img src="/icon.svg" class="h-14 w-14 animate-pulse" alt="App Icon" />
+  </div>
+  <template v-else>
+    <OnboardingFlow
+      v-if="store.showOnboarding"
+      :background-style="appBackgroundStyle"
+    />
+    <SidebarLayout v-else class="max-h-svh relative!" :style="appBackgroundStyle">
     <SidebarBackdrop v-if="isMobile && open" class="absolute!" />
 
     <Sidebar
@@ -429,8 +438,6 @@
       <DailyCloseDrawer v-if="store.isBusinessMode" />
       <QuickPaymentDrawer v-if="store.isBusinessMode" />
 
-      <AuthModal />
-
       <DashboardCustomizer />
 
       <!-- Hidden while the drawer is open so it does not float above the backdrop -->
@@ -472,7 +479,10 @@
 
       <ConfirmDialog />
     </SidebarMain>
-  </SidebarLayout>
+    </SidebarLayout>
+  </template>
+
+  <AuthModal />
 </template>
 
 <script setup lang="ts">
@@ -523,6 +533,7 @@ import MobileDockBar from "@/components/MobileDockBar.vue";
 import OnboardingFlow from "@/components/onboarding/OnboardingFlow.vue";
 import { useSidebarSwipe } from "@/composables/useSidebarSwipe";
 import { useExpenses } from "@/stores/expenses";
+import { useAuth } from "@/stores/auth";
 import { useWorkspace } from "@/stores/workspace";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { buildAppBackgroundStyle } from "@/lib/dashboard-layout";
@@ -556,6 +567,7 @@ import SidebarRail from "primevue/sidebarrail";
 import SidebarTrigger from "primevue/sidebartrigger";
 
 const store = useExpenses();
+const auth = useAuth();
 const workspace = useWorkspace();
 const uiPrefs = useUiPreferences();
 

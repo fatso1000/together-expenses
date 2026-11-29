@@ -608,6 +608,8 @@
     "welcomeBadge": "Private · Local-first · End-to-End Encrypted",
     "welcomeTitle": "Welcome to Expenses",
     "welcomeSubtitle": "Track your spending, pacing, and savings on your terms. Start fresh or link an existing synced database.",
+    "signInRequiredTitle": "Sign in to access your workspace",
+    "signInRequiredDescription": "Log in with your account or create a new one to continue into the app.",
     "skipForNow": "Skip for now",
     "scratchTitle": "Configure from scratch",
     "scratchBadge": "Recommended",

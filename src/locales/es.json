@@ -608,6 +608,8 @@
     "welcomeBadge": "Privado · Local-first · Cifrado de Extremo a Extremo",
     "welcomeTitle": "Bienvenido a Gastos",
     "welcomeSubtitle": "Controlá tus gastos, presupuesto semanal y ahorros a tu manera. Empezá desde cero o conectá una base de datos existente.",
+    "signInRequiredTitle": "Iniciá sesión para entrar a tu espacio",
+    "signInRequiredDescription": "Ingresá con tu cuenta o creá una nueva para continuar en la app.",
     "skipForNow": "Omitir por ahora",
     "scratchTitle": "Configurar desde cero",
     "scratchBadge": "Recomendado",

@@ -42,7 +42,20 @@
         </Button>
 
         <Button
-          v-if="viewMode !== 'sync-ready'"
+          v-if="!auth.isAuthenticated"
+          type="button"
+          severity="primary"
+          size="small"
+          class="inline-flex items-center gap-1.5"
+          data-testid="onboarding-signin"
+          @click="auth.openAuthModal('signin')"
+        >
+          <LogIn :size="15" />
+          <span>{{ t("auth.signIn") }}</span>
+        </Button>
+
+        <Button
+          v-else-if="viewMode !== 'sync-ready'"
           type="button"
           severity="secondary"
           variant="text"
@@ -60,9 +73,9 @@
       <!-- 1. Welcome Choice View -->
       <OnboardingWelcome
         v-if="viewMode === 'welcome'"
-        @choose-personal="startModeSetup('personal')"
-        @choose-business="startModeSetup('business')"
-        @choose-connect="viewMode = 'connect'"
+        @choose-personal="requestModeSetup('personal')"
+        @choose-business="requestModeSetup('business')"
+        @choose-connect="requestConnect()"
       />
 
       <!-- 2. Connect to Existing Database View -->
@@ -325,7 +338,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import {
   ArrowLeft,
   ArrowRight,
@@ -335,6 +348,7 @@ import {
   Copy,
   Languages,
   Loader2,
+  LogIn,
 } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
@@ -356,6 +370,7 @@ import {
   type OnboardingStepId,
 } from "@/composables/useOnboardingSetup";
 import type { AppMode } from "@/lib/types";
+import { useAuth } from "@/stores/auth";
 import { useExpenses } from "@/stores/expenses";
 import { buildPrivateSyncLink } from "@/lib/sync-link";
 import { useI18n } from "@/lib/i18n";
@@ -364,6 +379,7 @@ defineProps<{
   backgroundStyle: Record<string, string>;
 }>();
 
+const auth = useAuth();
 const store = useExpenses();
 const { t, locale, toggleLocale } = useI18n();
 const setup = useOnboardingSetup();
@@ -371,8 +387,10 @@ const setup = useOnboardingSetup();
 type ViewMode = "welcome" | "connect" | "setup" | "sync-ready";
 
 const viewMode = shallowRef<ViewMode>(
-  store.pendingConnection ? "connect" : "welcome",
+  auth.isAuthenticated && store.pendingConnection ? "connect" : "welcome",
 );
+const pendingMode = shallowRef<AppMode | null>(null);
+const pendingConnect = shallowRef(false);
 const createdSyncKey = shallowRef("");
 const linkCopied = shallowRef(false);
 
@@ -384,6 +402,57 @@ function startModeSetup(mode: AppMode) {
   setup.selectMode(mode);
   viewMode.value = "setup";
 }
+
+function requestModeSetup(mode: AppMode) {
+  if (!auth.isAuthenticated) {
+    pendingMode.value = mode;
+    pendingConnect.value = false;
+    auth.openAuthModal("signup");
+    return;
+  }
+  startModeSetup(mode);
+}
+
+function requestConnect() {
+  if (!auth.isAuthenticated) {
+    pendingConnect.value = true;
+    pendingMode.value = null;
+    auth.openAuthModal("signin");
+    return;
+  }
+  viewMode.value = "connect";
+}
+
+watch(
+  () => auth.isAuthenticated,
+  (authenticated) => {
+    if (!authenticated) {
+      viewMode.value = "welcome";
+      return;
+    }
+    if (pendingConnect.value || store.pendingConnection) {
+      pendingConnect.value = false;
+      pendingMode.value = null;
+      viewMode.value = "connect";
+      return;
+    }
+    if (pendingMode.value) {
+      const nextMode = pendingMode.value;
+      pendingMode.value = null;
+      startModeSetup(nextMode);
+    }
+  },
+);
+
+watch(
+  () => auth.authModalOpen,
+  (isOpen) => {
+    if (!isOpen && !auth.isAuthenticated) {
+      pendingMode.value = null;
+      pendingConnect.value = false;
+    }
+  },
+);
 
 const createdPrivateLink = computed(() =>
   createdSyncKey.value

@@ -14,6 +14,53 @@
       </p>
     </div>
 
+    <!-- Sign In / Create Account Gate Banner when logged out -->
+    <div
+      v-if="!auth.isAuthenticated"
+      class="rounded-2xl border border-[var(--success-border)] bg-[var(--surface-card)]/90 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-md"
+      data-testid="onboarding-auth-gate"
+    >
+      <div class="flex items-center gap-3 text-center sm:text-left">
+        <div class="w-10 h-10 rounded-xl bg-[var(--success-bg)] text-accent flex items-center justify-center shrink-0">
+          <LogIn :size="19" />
+        </div>
+        <div class="space-y-0.5">
+          <p class="text-sm font-semibold text-text m-0">
+            {{ t("onboarding.signInRequiredTitle") }}
+          </p>
+          <p class="text-xs text-muted m-0">
+            {{ t("onboarding.signInRequiredDescription") }}
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-center gap-2 shrink-0">
+        <Button
+          type="button"
+          severity="primary"
+          size="small"
+          class="inline-flex items-center gap-1.5 min-h-10 px-4"
+          data-testid="onboarding-welcome-signin"
+          @click="auth.openAuthModal('signin')"
+        >
+          <LogIn :size="15" />
+          <span>{{ t("auth.signIn") }}</span>
+        </Button>
+        <Button
+          type="button"
+          severity="secondary"
+          variant="outlined"
+          size="small"
+          class="inline-flex items-center gap-1.5 min-h-10 px-4"
+          data-testid="onboarding-welcome-signup"
+          @click="auth.openAuthModal('signup')"
+        >
+          <UserPlus :size="15" />
+          <span>{{ t("auth.createAccount") }}</span>
+        </Button>
+      </div>
+    </div>
+
     <!-- Primary Intent Mode Cards: Personal vs Business -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
       <!-- Mode 1: Personal Finance -->
@@ -131,7 +178,7 @@
           variant="text"
           size="small"
           class="inline-flex items-center gap-1.5 min-h-11"
-          @click="backupInput?.click()"
+          @click="triggerRestore()"
         >
           <Upload :size="15" />
           <span>{{ t("onboarding.restoreAction") }}</span>
@@ -165,14 +212,17 @@ import {
   ArrowRight,
   Link2,
   Lock,
+  LogIn,
   MapPin,
   Store,
   Upload,
+  UserPlus,
   Wallet,
 } from "lucide-vue-next";
 import Button from "primevue/button";
 import Message from "primevue/message";
 import Tag from "primevue/tag";
+import { useAuth } from "@/stores/auth";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { useI18n } from "@/lib/i18n";
 
@@ -182,10 +232,19 @@ const emit = defineEmits<{
   chooseConnect: [];
 }>();
 
+const auth = useAuth();
 const store = useExpenses();
 const { t } = useI18n();
 const restoreError = shallowRef("");
 const backupInput = useTemplateRef<HTMLInputElement>("backupInput");
+
+function triggerRestore() {
+  if (!auth.isAuthenticated) {
+    auth.openAuthModal("signin");
+    return;
+  }
+  backupInput.value?.click();
+}
 
 async function handleRestore(event: Event) {
   const input = event.target as HTMLInputElement;
