@@ -1,233 +1,191 @@
 <template>
   <div class="w-full">
-    <div v-if="dataPoints.length > 1" class="grid gap-3">
-      <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <div class="flex items-center gap-3.5">
-          <span class="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+    <div v-if="hasActivity" class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <div class="flex flex-wrap items-center gap-3.5">
+          <span class="inline-flex items-center gap-1.5 font-medium">
             <span class="w-2.5 h-2.5 rounded-sm bg-muted inline-block" />
-            <span>Daily Spend</span>
+            <span>{{ bucketLabel }}</span>
           </span>
-          <span class="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+          <span class="inline-flex items-center gap-1.5 font-medium">
             <span class="w-2.5 h-2.5 rounded-sm bg-accent inline-block" />
-            <span>Cumulative Total</span>
+            <span>{{ t("reports.cumulativeSpend") }}</span>
+          </span>
+          <span v-if="hasSavings" class="inline-flex items-center gap-1.5 font-medium">
+            <span class="w-2.5 h-2.5 rounded-sm bg-info inline-block" />
+            <span>{{ t("reports.savingsDeposits") }}</span>
           </span>
         </div>
 
-        <div
-          v-if="activePoint"
-          class="inline-flex items-center gap-1.5 text-xs bg-[var(--surface)] px-2.5 py-1 rounded-lg text-text border border-[var(--border)]"
-        >
-          <span class="text-muted">{{ activePoint.date }}:</span>
-          <strong>{{ store.displayMoney(activePoint.amount) }}</strong>
-          <span class="text-muted">
-            (Cumulative: {{ store.displayMoney(activePoint.cumulative) }})
-          </span>
-        </div>
+        <span class="text-[11px] text-muted tabular-nums">
+          {{ t("reports.peakBucket", { amount: store.displayMoney(peakSpend) }) }}
+        </span>
       </div>
 
-      <div class="w-full">
-        <svg
-          :viewBox="`0 0 ${svgWidth} ${svgHeight}`"
-          class="w-full h-auto max-h-56"
-          preserveAspectRatio="xMidYMid meet"
-        >
-          <defs>
-            <linearGradient id="cumAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.25" />
-              <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.0" />
-            </linearGradient>
-          </defs>
-
-          <!-- Horizontal grid lines -->
-          <line
-            :x1="paddingX"
-            :y1="paddingY"
-            :x2="svgWidth - paddingX"
-            :y2="paddingY"
-            stroke="var(--border)"
-            stroke-dasharray="3 3"
-          />
-          <line
-            :x1="paddingX"
-            :y1="paddingY + chartH / 2"
-            :x2="svgWidth - paddingX"
-            :y2="paddingY + chartH / 2"
-            stroke="var(--border)"
-            stroke-dasharray="3 3"
-          />
-          <line
-            :x1="paddingX"
-            :y1="paddingY + chartH"
-            :x2="svgWidth - paddingX"
-            :y2="paddingY + chartH"
-            stroke="var(--border)"
-          />
-
-          <!-- Daily Spending Bars -->
-          <rect
-            v-for="(point, idx) in dataPoints"
-            :key="point.date"
-            :x="getX(idx, dataPoints.length) - Math.min(10, Math.max(3, chartW / (dataPoints.length * 2.5)))"
-            :y="getYBar(point.amount)"
-            :width="Math.min(20, Math.max(6, chartW / (dataPoints.length * 1.5)))"
-            :height="paddingY + chartH - getYBar(point.amount)"
-            rx="3"
-            :fill="(selectedIndex ?? hoveredIndex) === idx ? 'var(--accent)' : 'var(--muted-colour)'"
-            :opacity="(selectedIndex ?? hoveredIndex) === idx ? 1 : 0.65"
-            class="cursor-pointer transition-colors duration-200"
-            @mouseenter="hoveredIndex = idx"
-            @mouseleave="hoveredIndex = null"
-            @click="togglePoint(idx)"
-          />
-
-          <!-- Cumulative Area & Line -->
-          <path :d="areaPath" fill="url(#cumAreaGrad)" />
-          <path
-            :d="linePath"
-            fill="none"
-            stroke="var(--accent)"
-            stroke-width="2.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-
-          <!-- Cumulative Data Points -->
-          <circle
-            v-for="(point, idx) in dataPoints"
-            :key="'pt-' + point.date"
-            :cx="getX(idx, dataPoints.length)"
-            :cy="getYLine(point.cumulative)"
-            :r="(selectedIndex ?? hoveredIndex) === idx ? 6 : 4"
-            :fill="(selectedIndex ?? hoveredIndex) === idx ? 'var(--accent)' : 'var(--bg)'"
-            :stroke="(selectedIndex ?? hoveredIndex) === idx ? 'var(--bg)' : 'var(--accent)'"
-            :stroke-width="(selectedIndex ?? hoveredIndex) === idx ? 3 : 2"
-            class="cursor-pointer transition-all duration-200"
-            @mouseenter="hoveredIndex = idx"
-            @mouseleave="hoveredIndex = null"
-            @click="togglePoint(idx)"
-          />
-        </svg>
-      </div>
-
-      <!-- Date Labels -->
-      <div class="flex justify-between text-[11px] text-muted px-2.5">
-        <span>{{ dataPoints[0]?.date }}</span>
-        <span>{{ dataPoints[Math.floor(dataPoints.length / 2)]?.date }}</span>
-        <span>{{ dataPoints[dataPoints.length - 1]?.date }}</span>
+      <div class="relative w-full max-w-full min-w-0 h-64 sm:h-72 overflow-hidden">
+        <Chart type="bar" :data="chartData" :options="chartOptions" class="block max-w-full!" />
       </div>
     </div>
 
-    <div v-else class="p-6 text-center">
+    <div
+      v-else
+      class="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-card)]/40 p-6 text-center"
+    >
       <p class="text-xs text-muted m-0">
-        Need at least two transaction dates to display the spending trajectory.
+        {{ t("reports.noExpensesPeriod") }}
       </p>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed } from "vue";
+import { Chart } from "vue-chartjs";
+import type { ChartData, ChartOptions } from "chart.js";
 import { useExpenses } from "@/stores/expenses";
-import type { Expense } from "@/lib/types";
+import { buildPeriodBuckets } from "@/lib/finance";
+import { CHART_PALETTE, baseTooltipOptions, centsToDollars } from "@/lib/charts";
+import { t } from "@/lib/i18n";
+import type { Expense, SavingsRecord } from "@/lib/types";
 
 const props = defineProps<{
   expenses: Expense[];
-  periodLabel?: string;
+  savingsRecords?: SavingsRecord[];
+  rangeStart?: string;
+  rangeEnd?: string;
 }>();
 
 const store = useExpenses();
-const hoveredIndex = shallowRef<number | null>(null);
-const selectedIndex = shallowRef<number | null>(null);
 
-function togglePoint(idx: number) {
-  selectedIndex.value = selectedIndex.value === idx ? null : idx;
-}
-
-const dataPoints = computed(() => {
-  if (!props.expenses.length) return [];
-  const map = new Map<string, number>();
-
-  for (const exp of props.expenses) {
-    if (exp.currency !== "NZD") continue;
-    map.set(exp.date, (map.get(exp.date) ?? 0) + exp.amount);
-  }
-
-  const sortedDates = [...map.keys()].sort();
-  if (sortedDates.length === 0) return [];
-
-  let cumulative = 0;
-  return sortedDates.map((date, idx) => {
-    const amount = map.get(date) ?? 0;
-    cumulative += amount;
-    const label = date.slice(5);
-    return {
-      index: idx,
-      date,
-      label,
-      amount,
-      cumulative,
-    };
-  });
-});
-
-const maxDaily = computed(() =>
-  Math.max(1, ...dataPoints.value.map((d) => d.amount)),
+const buckets = computed(() =>
+  buildPeriodBuckets(
+    props.expenses,
+    props.savingsRecords ?? [],
+    props.rangeStart,
+    props.rangeEnd,
+  ),
 );
 
-const maxCumulative = computed(() =>
-  dataPoints.value.length
-    ? dataPoints.value[dataPoints.value.length - 1].cumulative
-    : 1,
+const hasActivity = computed(() =>
+  buckets.value.points.some((p) => p.spent > 0 || p.savings > 0),
 );
 
-const svgWidth = 600;
-const svgHeight = 220;
-const paddingX = 40;
-const paddingY = 30;
-const chartW = svgWidth - paddingX * 2;
-const chartH = svgHeight - paddingY * 2;
+const hasSavings = computed(() =>
+  buckets.value.points.some((p) => p.savings > 0),
+);
 
-function getX(index: number, totalPoints: number): number {
-  if (totalPoints <= 1) return paddingX + chartW / 2;
-  return paddingX + (index / (totalPoints - 1)) * chartW;
-}
+const peakSpend = computed(() =>
+  Math.max(0, ...buckets.value.points.map((p) => p.spent)),
+);
 
-function getYBar(amount: number): number {
-  const h = (amount / maxDaily.value) * (chartH * 0.55);
-  return paddingY + chartH - h;
-}
-
-function getYLine(cum: number): number {
-  const norm = (cum / maxCumulative.value) * (chartH * 0.85);
-  return paddingY + chartH - norm;
-}
-
-const linePath = computed(() => {
-  const pts = dataPoints.value;
-  if (!pts.length) return "";
-  return pts
-    .map((p, i) => {
-      const x = getX(i, pts.length);
-      const y = getYLine(p.cumulative);
-      return `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
-    })
-    .join(" ");
+const bucketLabel = computed(() => {
+  if (buckets.value.granularity === "week") return t("reports.weeklySpend");
+  if (buckets.value.granularity === "month") return t("reports.monthlySpend");
+  return t("reports.dailySpend");
 });
 
-const areaPath = computed(() => {
-  const pts = dataPoints.value;
-  if (!pts.length) return "";
-  const firstX = getX(0, pts.length);
-  const lastX = getX(pts.length - 1, pts.length);
-  const baselineY = paddingY + chartH;
-  return `${linePath.value} L ${lastX.toFixed(1)} ${baselineY} L ${firstX.toFixed(1)} ${baselineY} Z`;
-});
+const chartData = computed<ChartData<"bar" | "line">>(() => {
+  const pts = buckets.value.points;
+  const datasets: ChartData<"bar" | "line">["datasets"] = [
+    {
+      type: "bar",
+      label: bucketLabel.value,
+      data: pts.map((p) => centsToDollars(p.spent)),
+      backgroundColor: CHART_PALETTE.mutedBar,
+      hoverBackgroundColor: CHART_PALETTE.accent,
+      borderRadius: 6,
+      maxBarThickness: 28,
+      yAxisID: "y",
+      order: 2,
+    },
+    {
+      type: "line",
+      label: t("reports.cumulativeSpend"),
+      data: pts.map((p) => centsToDollars(p.cumulativeSpent)),
+      borderColor: CHART_PALETTE.accent,
+      backgroundColor: CHART_PALETTE.accentSoft,
+      borderWidth: 2.5,
+      pointRadius: pts.length > 20 ? 2 : 3.5,
+      pointHoverRadius: 6,
+      pointBackgroundColor: CHART_PALETTE.accent,
+      tension: 0.3,
+      fill: true,
+      yAxisID: "yCumulative",
+      order: 1,
+    },
+  ];
 
-const activePoint = computed(() => {
-  const idx = hoveredIndex.value ?? selectedIndex.value;
-  if (idx !== null && dataPoints.value[idx]) {
-    return dataPoints.value[idx];
+  if (hasSavings.value) {
+    datasets.push({
+      type: "bar",
+      label: t("reports.savingsDeposits"),
+      data: pts.map((p) => centsToDollars(p.savings)),
+      backgroundColor: "rgba(56, 189, 248, 0.55)",
+      hoverBackgroundColor: CHART_PALETTE.info,
+      borderRadius: 6,
+      maxBarThickness: 28,
+      yAxisID: "y",
+      order: 2,
+    });
   }
-  return dataPoints.value[dataPoints.value.length - 1] ?? null;
+
+  return {
+    labels: pts.map((p) => p.label),
+    datasets,
+  };
 });
+
+const chartOptions = computed<ChartOptions<"bar" | "line">>(() => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: {
+    mode: "index",
+    intersect: false,
+  },
+  plugins: {
+    legend: {
+      display: false,
+    },
+    tooltip: baseTooltipOptions<"bar" | "line">((cents) => store.displayMoney(cents)),
+  },
+  scales: {
+    x: {
+      grid: { display: false },
+      ticks: {
+        color: CHART_PALETTE.muted,
+        font: { size: 11 },
+        maxRotation: 0,
+        autoSkip: true,
+        maxTicksLimit: 8,
+      },
+      border: { color: CHART_PALETTE.grid },
+    },
+    y: {
+      beginAtZero: true,
+      position: "left",
+      grid: { color: CHART_PALETTE.grid },
+      ticks: {
+        color: CHART_PALETTE.muted,
+        font: { size: 11 },
+        callback(value) {
+          return `$${Number(value).toLocaleString()}`;
+        },
+      },
+      border: { display: false },
+    },
+    yCumulative: {
+      beginAtZero: true,
+      position: "right",
+      grid: { drawOnChartArea: false },
+      ticks: {
+        color: CHART_PALETTE.accent,
+        font: { size: 11 },
+        callback(value) {
+          return `$${Number(value).toLocaleString()}`;
+        },
+      },
+      border: { display: false },
+    },
+  },
+}));
 </script>

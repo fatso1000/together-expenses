@@ -33,6 +33,11 @@ test("ExpenseForm.vue adapts basic inputs and textarea to PrimeVue components", 
   // PrimeVue imports
   assert.match(
     content,
+    /import\s+AutoComplete\b[^;]*from\s+["']primevue\/autocomplete["']/,
+    "ExpenseForm.vue must import PrimeVue AutoComplete"
+  );
+  assert.match(
+    content,
     /import\s+InputText\s+from\s+["']primevue\/inputtext["']/,
     "ExpenseForm.vue must import PrimeVue InputText"
   );
@@ -50,8 +55,8 @@ test("ExpenseForm.vue adapts basic inputs and textarea to PrimeVue components", 
   // Template usages
   assert.match(
     content,
-    /<InputText\b[^>]*v-model="form\.merchant"/,
-    "ExpenseForm.vue must use InputText for merchant"
+    /<AutoComplete\b[^>]*v-model="form\.merchant"/,
+    "ExpenseForm.vue must use AutoComplete for merchant"
   );
   assert.match(
     content,
@@ -112,21 +117,21 @@ test("ExpenseForm.vue adapts Select, DatePicker, Checkbox, and Buttons to PrimeV
     "ExpenseForm.vue must use PrimeVue Checkbox for receipt review confirmation"
   );
 
-  // Mode entry tabs use PrimeVue Button
+  // Mode entry tabs use PrimeVue SelectButton
   assert.match(
     content,
-    /<Button\b[^>]*@click="mode\s*=\s*'quick'"/,
-    "ExpenseForm.vue must use PrimeVue Button for quick mode"
+    /import\s+SelectButton\s+from\s+["']primevue\/selectbutton["']/,
+    "ExpenseForm.vue must import PrimeVue SelectButton"
   );
   assert.match(
     content,
-    /<Button\b[^>]*@click="mode\s*=\s*'items'"/,
-    "ExpenseForm.vue must use PrimeVue Button for items mode"
+    /<SelectButton\b[^>]*v-model="mode"/,
+    "ExpenseForm.vue must use PrimeVue SelectButton for entry mode"
   );
-  assert.match(
+  assert.doesNotMatch(
     content,
-    /<Button\b[^>]*@click="mode\s*=\s*'receipt'"/,
-    "ExpenseForm.vue must use PrimeVue Button for receipt mode"
+    /<datalist\b/,
+    "Legacy native <datalist> must not be present in ExpenseForm.vue"
   );
 
   // Verify legacy raw form input elements are not used

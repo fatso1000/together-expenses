@@ -81,9 +81,9 @@ function getLinkClasses(path: string): string[] {
 
   return [
     ...baseClasses,
-    "text-[var(--text-muted)]",
-    "hover:text-[var(--text-primary)]",
-    "hover:bg-white/5",
+    "text-[rgba(226,237,232,0.82)]",
+    "hover:text-white",
+    "hover:bg-white/9",
   ];
 }
 </script>

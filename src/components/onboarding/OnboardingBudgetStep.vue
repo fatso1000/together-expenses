@@ -13,77 +13,62 @@
     </div>
 
     <!-- Live Weekly Pacing & Savings Preview -->
-    <div
+    <Card
       v-if="setup.effectiveWeeklyLimitCents.value > 0"
-      class="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3"
+      class="card-inner card-success"
     >
-      <div class="grid gap-0.5">
-        <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
-          {{ t("weeklyLimit.limit") }}
-        </span>
-        <strong class="text-base font-bold tabular-nums text-text">
-          {{ store.displayMoney(setup.effectiveWeeklyLimitCents.value) }}
-        </strong>
-      </div>
-      <div class="grid gap-0.5">
-        <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
-          {{ t("onboarding.budgetDailyAllowance") }}
-        </span>
-        <strong class="text-base font-bold tabular-nums text-text">
-          {{ store.displayMoney(setup.dailyAllowanceCents.value) }}
-        </strong>
-      </div>
-      <div v-if="setup.weeklySalaryCents.value > 0" class="grid gap-0.5">
-        <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
-          {{ t("weeklyLimit.salaryLabel") }}
-        </span>
-        <strong class="text-base font-bold tabular-nums text-text">
-          {{ store.displayMoney(setup.weeklySalaryCents.value) }}
-        </strong>
-      </div>
-      <div v-if="setup.weeklySalaryCents.value > 0" class="grid gap-0.5">
-        <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
-          {{ t("weeklyLimit.targetSavings") }}
-        </span>
-        <strong class="text-base font-bold tabular-nums text-accent inline-flex items-center gap-1.5">
-          <span>{{ store.displayMoney(setup.targetWeeklySavingsCents.value) }}</span>
-          <Tag :value="`${setup.savingsRatePercent.value}%`" severity="success" />
-        </strong>
-      </div>
-    </div>
-    <div
-      v-else
-      class="rounded-xl border border-dashed border-[var(--border)] bg-black/15 px-3.5 py-2.5 text-xs text-muted"
-    >
+      <template #content>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="grid gap-0.5">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
+              {{ t("weeklyLimit.limit") }}
+            </span>
+            <strong class="text-base font-bold tabular-nums text-text">
+              {{ store.displayMoney(setup.effectiveWeeklyLimitCents.value) }}
+            </strong>
+          </div>
+          <div class="grid gap-0.5">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
+              {{ t("onboarding.budgetDailyAllowance") }}
+            </span>
+            <strong class="text-base font-bold tabular-nums text-text">
+              {{ store.displayMoney(setup.dailyAllowanceCents.value) }}
+            </strong>
+          </div>
+          <div v-if="setup.weeklySalaryCents.value > 0" class="grid gap-0.5">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
+              {{ t("weeklyLimit.salaryLabel") }}
+            </span>
+            <strong class="text-base font-bold tabular-nums text-text">
+              {{ store.displayMoney(setup.weeklySalaryCents.value) }}
+            </strong>
+          </div>
+          <div v-if="setup.weeklySalaryCents.value > 0" class="grid gap-0.5">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">
+              {{ t("weeklyLimit.targetSavings") }}
+            </span>
+            <strong class="text-base font-bold tabular-nums text-accent inline-flex items-center gap-1.5">
+              <span>{{ store.displayMoney(setup.targetWeeklySavingsCents.value) }}</span>
+              <Tag :value="`${setup.savingsRatePercent.value}%`" severity="success" />
+            </strong>
+          </div>
+        </div>
+      </template>
+    </Card>
+    <Message v-else severity="secondary" :closable="false">
       {{ t("onboarding.budgetNoLimitYet") }}
-    </div>
+    </Message>
 
     <!-- Mode Segmented Switch -->
-    <div
-      class="flex gap-1 p-1 rounded-xl bg-[var(--input-bg)] border border-[var(--border)]"
+    <SelectButton
+      v-model="setup.budgetMode.value"
+      :options="budgetModeOptions"
+      optionLabel="label"
+      optionValue="value"
+      :allowEmpty="false"
       aria-label="Budget Mode"
-    >
-      <Button
-        type="button"
-        size="small"
-        class="flex-1 min-h-10"
-        :severity="setup.budgetMode.value === 'structured' ? 'primary' : 'secondary'"
-        :variant="setup.budgetMode.value === 'structured' ? undefined : 'text'"
-        @click="setup.budgetMode.value = 'structured'"
-      >
-        {{ t("weeklyLimit.structuredTab") }}
-      </Button>
-      <Button
-        type="button"
-        size="small"
-        class="flex-1 min-h-10"
-        :severity="setup.budgetMode.value === 'quick' ? 'primary' : 'secondary'"
-        :variant="setup.budgetMode.value === 'quick' ? undefined : 'text'"
-        @click="setup.budgetMode.value = 'quick'"
-      >
-        {{ t("weeklyLimit.singleTab") }}
-      </Button>
-    </div>
+      fluid
+    />
 
     <!-- Structured Category Limits -->
     <div v-if="setup.budgetMode.value === 'structured'" class="space-y-3">
@@ -180,8 +165,11 @@
 import { computed } from "vue";
 import { Plus, Target, Trash2 } from "lucide-vue-next";
 import Button from "primevue/button";
+import Card from "primevue/card";
 import InputText from "primevue/inputtext";
+import Message from "primevue/message";
 import Select from "primevue/select";
+import SelectButton from "primevue/selectbutton";
 import Tag from "primevue/tag";
 import { useExpenses } from "@/stores/expenses";
 import { useI18n } from "@/lib/i18n";
@@ -198,6 +186,11 @@ const props = defineProps<{
 
 const store = useExpenses();
 const { t, categoryLabel } = useI18n();
+
+const budgetModeOptions = computed(() => [
+  { value: "structured" as const, label: t("weeklyLimit.structuredTab") },
+  { value: "quick" as const, label: t("weeklyLimit.singleTab") },
+]);
 
 const starterSuggestions = [
   "Rent",

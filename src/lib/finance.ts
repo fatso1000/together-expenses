@@ -108,6 +108,300 @@ export function previousMonth(month: string): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
+export function nextMonth(month: string): string {
+  const [year, number] = month.split("-").map(Number);
+  const date = new Date(year, number, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function getMonthRange(month: string): { start: string; end: string } {
+  const [year, monthNum] = month.split("-").map(Number);
+  if (!year || !monthNum) {
+    const fallback = today().slice(0, 7);
+    return getMonthRange(fallback);
+  }
+  const lastDay = new Date(year, monthNum, 0).getDate();
+  const mm = String(monthNum).padStart(2, "0");
+  return {
+    start: `${year}-${mm}-01`,
+    end: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
+export function getYearRange(yearStr: string): { start: string; end: string } {
+  const year = Number(yearStr) || new Date().getFullYear();
+  return {
+    start: `${year}-01-01`,
+    end: `${year}-12-31`,
+  };
+}
+
+export function shiftDateByDays(isoDate: string, deltaDays: number): string {
+  const parsed = parseIsoDate(isoDate);
+  if (!parsed) return today();
+  parsed.setDate(parsed.getDate() + deltaDays);
+  return formatIsoDate(parsed);
+}
+
+export function daysBetweenInclusive(start: string, end: string): number {
+  const startDate = parseIsoDate(start);
+  const endDate = parseIsoDate(end);
+  if (!startDate || !endDate) return 1;
+  const diffMs = endDate.getTime() - startDate.getTime();
+  const days = Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1;
+  return Math.max(1, days);
+}
+
+export function filterByDateRange<T extends { date: string }>(
+  items: T[],
+  start?: string,
+  end?: string,
+): T[] {
+  return items.filter((item) => {
+    if (!item.date) return false;
+    if (start && item.date < start) return false;
+    if (end && item.date > end) return false;
+    return true;
+  });
+}
+
+export function getPreviousPeriodRange(
+  mode: "week" | "month" | "year" | "custom",
+  start: string,
+  end: string,
+): { start: string; end: string } {
+  if (mode === "month") {
+    const prev = previousMonth(start.slice(0, 7));
+    return getMonthRange(prev);
+  }
+  if (mode === "year") {
+    const prevYear = String((Number(start.slice(0, 4)) || new Date().getFullYear()) - 1);
+    return getYearRange(prevYear);
+  }
+  const days = daysBetweenInclusive(start, end);
+  const prevEnd = shiftDateByDays(start, -1);
+  const prevStart = shiftDateByDays(prevEnd, -(days - 1));
+  return { start: prevStart, end: prevEnd };
+}
+
+export interface PeriodSavingsSummary {
+  totalSpent: number;
+  globalSpent: number;
+  nzSpent: number;
+  recordedSavings: number;
+  savingsCount: number;
+  netNzSavings: number;
+  netCashflow: number;
+  estimatedIncome: number;
+  estimatedSurplus: number;
+  savingsRatePercent: number | null;
+  daysCount: number;
+  dailyAverageSpend: number;
+  previousSpent: number;
+  previousSavings: number;
+  spentDeltaPercent: number | null;
+  savingsDeltaPercent: number | null;
+}
+
+export function calculatePeriodSavingsSummary(params: {
+  expenses: Expense[];
+  savingsRecords: SavingsRecord[];
+  start?: string;
+  end?: string;
+  weeklySalaryNZD?: number;
+  previousExpenses?: Expense[];
+  previousSavingsRecords?: SavingsRecord[];
+}): PeriodSavingsSummary {
+  const nzdExpenses = params.expenses.filter((e) => e.currency === "NZD");
+  const globalSpent = total(nzdExpenses.filter((e) => e.accountId !== "nz"));
+  const nzSpent = total(nzdExpenses.filter((e) => e.accountId === "nz"));
+  const totalSpent = globalSpent + nzSpent;
+
+  const recordedSavings = params.savingsRecords.reduce((sum, s) => sum + s.amount, 0);
+  const savingsCount = params.savingsRecords.length;
+  const netNzSavings = recordedSavings - nzSpent;
+  const netCashflow = recordedSavings - totalSpent;
+
+  let daysCount = 1;
+  if (params.start && params.end) {
+    daysCount = daysBetweenInclusive(params.start, params.end);
+  } else {
+    const allDates = [
+      ...nzdExpenses.map((e) => e.date),
+      ...params.savingsRecords.map((s) => s.date),
+    ].sort();
+    if (allDates.length >= 2) {
+      daysCount = daysBetweenInclusive(allDates[0], allDates[allDates.length - 1]);
+    }
+  }
+
+  const dailyAverageSpend = Math.round(totalSpent / Math.max(1, daysCount));
+  const weeklySalary = params.weeklySalaryNZD ?? 0;
+  const estimatedIncome =
+    weeklySalary > 0 ? Math.round((weeklySalary / 7) * daysCount) : 0;
+  const estimatedSurplus = estimatedIncome > 0 ? estimatedIncome - totalSpent : 0;
+
+  let savingsRatePercent: number | null = null;
+  if (estimatedIncome > 0) {
+    const savedBase = recordedSavings > 0 ? recordedSavings : Math.max(0, estimatedSurplus);
+    savingsRatePercent = Math.round((savedBase / estimatedIncome) * 100);
+  } else if (recordedSavings > 0 || totalSpent > 0) {
+    const combinedFlow = recordedSavings + totalSpent;
+    savingsRatePercent = combinedFlow > 0 ? Math.round((recordedSavings / combinedFlow) * 100) : null;
+  }
+
+  const previousSpent = total(
+    (params.previousExpenses ?? []).filter((e) => e.currency === "NZD"),
+  );
+  const previousSavings = (params.previousSavingsRecords ?? []).reduce(
+    (sum, s) => sum + s.amount,
+    0,
+  );
+
+  const spentDeltaPercent =
+    previousSpent > 0
+      ? Math.round(((totalSpent - previousSpent) / previousSpent) * 100)
+      : null;
+  const savingsDeltaPercent =
+    previousSavings > 0
+      ? Math.round(((recordedSavings - previousSavings) / previousSavings) * 100)
+      : null;
+
+  return {
+    totalSpent,
+    globalSpent,
+    nzSpent,
+    recordedSavings,
+    savingsCount,
+    netNzSavings,
+    netCashflow,
+    estimatedIncome,
+    estimatedSurplus,
+    savingsRatePercent,
+    daysCount,
+    dailyAverageSpend,
+    previousSpent,
+    previousSavings,
+    spentDeltaPercent,
+    savingsDeltaPercent,
+  };
+}
+
+export interface PeriodBucketPoint {
+  key: string;
+  label: string;
+  spent: number;
+  savings: number;
+  net: number;
+  cumulativeSpent: number;
+  cumulativeSavings: number;
+}
+
+export function buildPeriodBuckets(
+  expenses: Expense[],
+  savingsRecords: SavingsRecord[],
+  start?: string,
+  end?: string,
+): { granularity: "day" | "week" | "month"; points: PeriodBucketPoint[] } {
+  const nzdExpenses = expenses.filter((e) => e.currency === "NZD");
+  const allDates = [
+    ...nzdExpenses.map((e) => e.date),
+    ...savingsRecords.map((s) => s.date),
+  ].sort();
+
+  const rangeStart = start || allDates[0];
+  const rangeEnd = end || allDates[allDates.length - 1];
+  if (!rangeStart || !rangeEnd) {
+    return { granularity: "day", points: [] };
+  }
+
+  const totalDays = daysBetweenInclusive(rangeStart, rangeEnd);
+  const granularity: "day" | "week" | "month" =
+    totalDays <= 35 ? "day" : totalDays <= 130 ? "week" : "month";
+
+  const bucketKeyForDate = (isoDate: string): string => {
+    if (granularity === "day") return isoDate;
+    if (granularity === "month") return isoDate.slice(0, 7);
+    return getWeekStart(isoDate, 1);
+  };
+
+  const formatBucketLabel = (key: string): string => {
+    if (granularity === "month") {
+      const [y, m] = key.split("-").map(Number);
+      if (y && m) {
+        return new Date(y, m - 1, 1).toLocaleDateString("en", {
+          month: "short",
+          year: totalDays > 365 ? "2-digit" : undefined,
+        });
+      }
+      return key;
+    }
+    const parsed = parseIsoDate(key);
+    if (!parsed) return key;
+    return parsed.toLocaleDateString("en", { month: "short", day: "numeric" });
+  };
+
+  const spentMap = new Map<string, number>();
+  const savingsMap = new Map<string, number>();
+
+  for (const exp of nzdExpenses) {
+    const key = bucketKeyForDate(exp.date);
+    spentMap.set(key, (spentMap.get(key) ?? 0) + exp.amount);
+  }
+  for (const sav of savingsRecords) {
+    const key = bucketKeyForDate(sav.date);
+    savingsMap.set(key, (savingsMap.get(key) ?? 0) + sav.amount);
+  }
+
+  // Generate contiguous buckets when range is bounded & reasonable
+  const keys = new Set<string>([...spentMap.keys(), ...savingsMap.keys()]);
+  if (granularity === "day" && totalDays <= 35) {
+    for (let i = 0; i < totalDays; i++) {
+      keys.add(shiftDateByDays(rangeStart, i));
+    }
+  } else if (granularity === "week" && totalDays <= 130) {
+    let cursor = getWeekStart(rangeStart, 1);
+    const limitEnd = getWeekStart(rangeEnd, 1);
+    let safety = 0;
+    while (cursor <= limitEnd && safety < 30) {
+      keys.add(cursor);
+      cursor = shiftDateByDays(cursor, 7);
+      safety++;
+    }
+  } else if (granularity === "month") {
+    let cursor = rangeStart.slice(0, 7);
+    const limitEnd = rangeEnd.slice(0, 7);
+    let safety = 0;
+    while (cursor <= limitEnd && safety < 36) {
+      keys.add(cursor);
+      cursor = nextMonth(cursor);
+      safety++;
+    }
+  }
+
+  const sortedKeys = [...keys].sort();
+  let cumulativeSpent = 0;
+  let cumulativeSavings = 0;
+
+  const points: PeriodBucketPoint[] = sortedKeys.map((key) => {
+    const spent = spentMap.get(key) ?? 0;
+    const savings = savingsMap.get(key) ?? 0;
+    cumulativeSpent += spent;
+    cumulativeSavings += savings;
+    return {
+      key,
+      label: formatBucketLabel(key),
+      spent,
+      savings,
+      net: savings - spent,
+      cumulativeSpent,
+      cumulativeSavings,
+    };
+  });
+
+  return { granularity, points };
+}
+
 export function frequencyToWeekly(
   amount: number,
   frequency: PaymentFrequency,

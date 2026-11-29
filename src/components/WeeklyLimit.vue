@@ -87,78 +87,79 @@
         <!-- Active Limit State -->
         <template v-if="store.weeklyLimit">
           <!-- High-Impact Status Alert Banner -->
-          <div
-            class="flex items-center gap-3 px-4 py-3 rounded-xl border text-xs"
-            :class="
+          <Message
+            :severity="
               status === 'over'
-                ? 'bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-colour)]'
+                ? 'error'
                 : status === 'near'
-                  ? 'bg-[var(--warning-bg)] border-[var(--warning-border)] text-[var(--warning-colour)]'
-                  : 'bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success-colour)]'
+                  ? 'warn'
+                  : 'success'
             "
-            role="status"
+            :closable="false"
           >
-            <AlertCircle v-if="status === 'over'" :size="18" class="shrink-0" />
-            <AlertTriangle
-              v-else-if="status === 'near'"
-              :size="18"
-              class="shrink-0"
-            />
-            <CheckCircle2 v-else :size="18" class="shrink-0" />
+            <div class="flex items-center gap-3 text-xs">
+              <AlertCircle v-if="status === 'over'" :size="18" class="shrink-0" />
+              <AlertTriangle
+                v-else-if="status === 'near'"
+                :size="18"
+                class="shrink-0"
+              />
+              <CheckCircle2 v-else :size="18" class="shrink-0" />
 
-            <div class="flex flex-col gap-0.5">
-              <template v-if="status === 'over'">
-                <strong class="text-sm font-bold">
-                  {{
-                    t("weeklyLimit.exceededBy", {
-                      amount: store.displayMoney(diff),
-                    })
-                  }}
-                </strong>
-                <span>
-                  {{ t("weeklyLimit.spentOfLimit", { percent: progress }) }}
-                </span>
-              </template>
-              <template v-else-if="status === 'near'">
-                <strong class="text-sm font-bold">
-                  {{
-                    t("weeklyLimit.approaching", {
-                      amount: store.displayMoney(diff),
-                    })
-                  }}
-                </strong>
-                <span>
-                  {{ progress }}% used ·
-                  {{
-                    t("weeklyLimit.daysRemaining", {
-                      count: daysRemaining,
-                      unit:
-                        daysRemaining === 1
-                          ? t("weeklyLimit.daysRemainingSingle")
-                          : t("weeklyLimit.daysRemainingPlural"),
-                    })
-                  }}
-                </span>
-              </template>
-              <template v-else>
-                <strong class="text-sm font-bold">
-                  {{
-                    t("weeklyLimit.onTrack", {
-                      amount: store.displayMoney(diff),
-                    })
-                  }}
-                </strong>
-                <span>
-                  {{
-                    t("weeklyLimit.onTrackDays", {
-                      percent: progress,
-                      days: `${daysRemaining} ${daysRemaining === 1 ? t("weeklyLimit.daysRemainingSingle") : t("weeklyLimit.daysRemainingPlural")}`,
-                    })
-                  }}
-                </span>
-              </template>
+              <div class="flex flex-col gap-0.5">
+                <template v-if="status === 'over'">
+                  <strong class="text-sm font-bold">
+                    {{
+                      t("weeklyLimit.exceededBy", {
+                        amount: store.displayMoney(diff),
+                      })
+                    }}
+                  </strong>
+                  <span>
+                    {{ t("weeklyLimit.spentOfLimit", { percent: progress }) }}
+                  </span>
+                </template>
+                <template v-else-if="status === 'near'">
+                  <strong class="text-sm font-bold">
+                    {{
+                      t("weeklyLimit.approaching", {
+                        amount: store.displayMoney(diff),
+                      })
+                    }}
+                  </strong>
+                  <span>
+                    {{ progress }}% used ·
+                    {{
+                      t("weeklyLimit.daysRemaining", {
+                        count: daysRemaining,
+                        unit:
+                          daysRemaining === 1
+                            ? t("weeklyLimit.daysRemainingSingle")
+                            : t("weeklyLimit.daysRemainingPlural"),
+                      })
+                    }}
+                  </span>
+                </template>
+                <template v-else>
+                  <strong class="text-sm font-bold">
+                    {{
+                      t("weeklyLimit.onTrack", {
+                        amount: store.displayMoney(diff),
+                      })
+                    }}
+                  </strong>
+                  <span>
+                    {{
+                      t("weeklyLimit.onTrackDays", {
+                        percent: progress,
+                        days: `${daysRemaining} ${daysRemaining === 1 ? t("weeklyLimit.daysRemainingSingle") : t("weeklyLimit.daysRemainingPlural")}`,
+                      })
+                    }}
+                  </span>
+                </template>
+              </div>
             </div>
-          </div>
+          </Message>
 
           <!-- Weekly Salary vs Budget vs Spend Stats -->
           <div
@@ -243,22 +244,21 @@
             </div>
 
             <!-- Gauge Progress Bar -->
-            <div
-              class="relative w-full h-3.5 rounded-lg bg-[var(--border)] overflow-hidden"
-            >
-              <div
-                class="h-full rounded-lg transition-[width] duration-300 ease-out"
+            <div class="relative w-full">
+              <ProgressBar
+                :value="Math.min(100, progress)"
+                :showValue="false"
+                class="h-3.5! rounded-lg!"
                 :class="
                   status === 'over'
-                    ? 'bg-[var(--danger-colour)]'
+                    ? 'pb-danger'
                     : status === 'near'
-                      ? 'bg-[var(--warning-colour)]'
-                      : 'bg-[var(--success-colour)]'
+                      ? 'pb-warn'
+                      : 'pb-success'
                 "
-                :style="{ width: `${Math.min(100, progress)}%` }"
               />
               <div
-                class="absolute top-0 bottom-0 left-[80%] w-0.5 bg-muted"
+                class="absolute top-0 bottom-0 left-[80%] w-0.5 bg-muted pointer-events-none"
                 title="80% Warning threshold"
               />
             </div>
@@ -276,21 +276,24 @@
                 <Layers :size="15" />
                 <span>{{ t("weeklyLimit.structuredTitle") }}</span>
               </span>
-              <span
+              <Tag
                 v-if="store.frequentWeeklyCommitment > 0"
-                class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-[var(--pill-bg)] text-text"
+                severity="secondary"
+                class="text-[11px]!"
               >
-                <Receipt :size="12" />
-                <span>
-                  {{
-                    t("weeklyLimit.frequentBillsCommitment", {
-                      amount: store.displayMoney(
-                        store.frequentWeeklyCommitment,
-                      ),
-                    })
-                  }}
+                <span class="inline-flex items-center gap-1">
+                  <Receipt :size="12" />
+                  <span>
+                    {{
+                      t("weeklyLimit.frequentBillsCommitment", {
+                        amount: store.displayMoney(
+                          store.frequentWeeklyCommitment,
+                        ),
+                      })
+                    }}
+                  </span>
                 </span>
-              </span>
+              </Tag>
             </div>
 
             <div class="grid grid-cols-2 lg:grid-cols-3 gap-2">
@@ -332,21 +335,18 @@
                   </span>
                 </div>
 
-                <div
-                  class="w-full h-1.5 rounded bg-[var(--border)] overflow-hidden"
-                >
-                  <div
-                    class="h-full rounded transition-[width] duration-300"
-                    :class="
-                      cat.status === 'over'
-                        ? 'bg-[var(--danger-colour)]'
-                        : cat.status === 'near'
-                          ? 'bg-[var(--warning-colour)]'
-                          : 'bg-[var(--success-colour)]'
-                    "
-                    :style="{ width: `${Math.min(100, cat.percent)}%` }"
-                  />
-                </div>
+                <ProgressBar
+                  :value="Math.min(100, Math.round(cat.percent))"
+                  :showValue="false"
+                  class="h-1.5!"
+                  :class="
+                    cat.status === 'over'
+                      ? 'pb-danger'
+                      : cat.status === 'near'
+                        ? 'pb-warn'
+                        : 'pb-success'
+                  "
+                />
 
                 <div
                   class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 text-[10px] sm:text-[11px] min-w-0"
@@ -519,34 +519,18 @@
               {{ t("weeklyLimit.paymentDayHint") }}
             </p>
 
-            <hr class="border-0 border-t border-[var(--border)] my-1" />
+            <Divider class="my-1!" />
 
             <!-- Mode Segmented Switch -->
-            <div
-              class="flex gap-1 p-1 rounded-xl bg-[var(--input-bg)] border border-[var(--border)]"
+            <SelectButton
+              v-model="editMode"
+              :options="budgetModeOptions"
+              optionLabel="label"
+              optionValue="value"
+              :allowEmpty="false"
               aria-label="Budget Mode"
-            >
-              <Button
-                type="button"
-                size="small"
-                class="flex-1"
-                :severity="editMode === 'structured' ? 'primary' : 'secondary'"
-                :variant="editMode === 'structured' ? undefined : 'text'"
-                @click="editMode = 'structured'"
-              >
-                {{ t("weeklyLimit.structuredTab") }}
-              </Button>
-              <Button
-                type="button"
-                size="small"
-                class="flex-1"
-                :severity="editMode === 'quick' ? 'primary' : 'secondary'"
-                :variant="editMode === 'quick' ? undefined : 'text'"
-                @click="editMode = 'quick'"
-              >
-                {{ t("weeklyLimit.singleTab") }}
-              </Button>
-            </div>
+              fluid
+            />
 
             <!-- Structured Mode -->
             <div v-if="editMode === 'structured'" class="grid gap-3">
@@ -690,12 +674,16 @@ import {
 } from "lucide-vue-next";
 import Card from "primevue/card";
 import Button from "primevue/button";
+import Divider from "primevue/divider";
 import Drawer from "primevue/drawer";
 import InputText from "primevue/inputtext";
+import ProgressBar from "primevue/progressbar";
 import Select from "primevue/select";
+import SelectButton from "primevue/selectbutton";
 import DatePicker from "primevue/datepicker";
 import Tag from "primevue/tag";
 import Message from "primevue/message";
+import { useConfirm } from "primevue/useconfirm";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import {
   parseMoney,
@@ -713,8 +701,13 @@ import {
 import CategoryIcon from "@/components/CategoryIcon.vue";
 
 const store = useExpenses();
+const confirm = useConfirm();
 const editing = shallowRef(false);
 const editMode = shallowRef<"structured" | "quick">("structured");
+const budgetModeOptions = computed(() => [
+  { value: "structured" as const, label: t("weeklyLimit.structuredTab") },
+  { value: "quick" as const, label: t("weeklyLimit.singleTab") },
+]);
 const amount = shallowRef("");
 const salaryAmount = shallowRef("");
 const payDayOfWeek = ref<DayOfWeek>(1);
@@ -901,23 +894,32 @@ async function saveBudget() {
   }
 }
 
-async function removeLimit() {
-  if (!confirm("Remove the weekly limit and structured budgets?")) return;
-  busy.value = true;
-  error.value = "";
-  try {
-    await store.saveWeeklyBudgetAndSalary(
-      store.salary.weeklyAverageNZD,
-      0,
-      [],
-      store.salary.payDayOfWeek,
-      store.salary.payDate,
-    );
-    editing.value = false;
-  } catch (reason) {
-    error.value = friendlyError(reason);
-  } finally {
-    busy.value = false;
-  }
+function removeLimit() {
+  confirm.require({
+    header: t("common.delete"),
+    message: "Remove the weekly limit and structured budgets?",
+    acceptLabel: t("common.delete"),
+    rejectLabel: t("common.cancel"),
+    acceptProps: { severity: "danger" },
+    rejectProps: { severity: "secondary", variant: "outlined" },
+    accept: async () => {
+      busy.value = true;
+      error.value = "";
+      try {
+        await store.saveWeeklyBudgetAndSalary(
+          store.salary.weeklyAverageNZD,
+          0,
+          [],
+          store.salary.payDayOfWeek,
+          store.salary.payDate,
+        );
+        editing.value = false;
+      } catch (reason) {
+        error.value = friendlyError(reason);
+      } finally {
+        busy.value = false;
+      }
+    },
+  });
 }
 </script>

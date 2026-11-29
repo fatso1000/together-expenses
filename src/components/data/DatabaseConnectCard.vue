@@ -1,64 +1,60 @@
 <template>
   <div class="space-y-4">
     <!-- Auto-detected pending connection link from URL -->
-    <div
-      v-if="usingPendingLink"
-      class="rounded-2xl border border-[var(--success-border)] bg-[var(--success-bg)] p-4 space-y-3"
-      role="status"
-    >
-      <div class="flex items-start gap-3">
-        <div class="w-9 h-9 rounded-xl bg-black/25 text-accent flex items-center justify-center shrink-0">
-          <CheckCircle2 :size="20" />
+    <Message v-if="usingPendingLink" severity="success" :closable="false">
+      <div class="space-y-3 w-full">
+        <div class="flex items-start gap-3">
+          <div class="w-9 h-9 rounded-xl bg-black/25 text-accent flex items-center justify-center shrink-0">
+            <CheckCircle2 :size="20" />
+          </div>
+          <div class="space-y-1 min-w-0">
+            <p class="text-sm font-bold text-text m-0">
+              {{ t("sync.pendingDetectedTitle") }}
+            </p>
+            <p class="text-xs text-text/90 m-0">
+              {{ t("sync.pendingDetectedBody", { key: pendingMaskedKey }) }}
+            </p>
+          </div>
         </div>
-        <div class="space-y-1 min-w-0">
-          <p class="text-sm font-bold text-text m-0">
-            {{ t("sync.pendingDetectedTitle") }}
-          </p>
-          <p class="text-xs text-text/90 m-0">
-            {{ t("sync.pendingDetectedBody", { key: pendingMaskedKey }) }}
-          </p>
+        <div>
+          <Button
+            type="button"
+            variant="link"
+            size="small"
+            class="p-0! h-auto! text-xs"
+            @click="switchToManualInput"
+          >
+            {{ t("sync.useDifferentLink") }}
+          </Button>
         </div>
       </div>
-      <div>
-        <Button
-          type="button"
-          variant="link"
-          size="small"
-          class="p-0! h-auto! text-xs"
-          @click="switchToManualInput"
-        >
-          {{ t("sync.useDifferentLink") }}
-        </Button>
-      </div>
-    </div>
+    </Message>
 
     <!-- Manual paste flow with 3-step visual guide -->
     <template v-else>
-      <div class="rounded-xl border border-[var(--border)] bg-black/20 p-3.5 space-y-2.5">
-        <p class="text-xs font-semibold uppercase tracking-wider text-muted m-0">
-          {{ t("sync.howToGetLinkTitle") }}
-        </p>
-        <ol class="m-0 p-0 list-none grid gap-2">
-          <li class="flex items-start gap-2.5 text-xs text-text">
-            <span class="w-5 h-5 rounded-full bg-[var(--pill-bg)] border border-[var(--border)] text-accent font-bold text-[11px] flex items-center justify-center shrink-0">
-              1
-            </span>
-            <span class="pt-0.5">{{ t("sync.howToStep1") }}</span>
-          </li>
-          <li class="flex items-start gap-2.5 text-xs text-text">
-            <span class="w-5 h-5 rounded-full bg-[var(--pill-bg)] border border-[var(--border)] text-accent font-bold text-[11px] flex items-center justify-center shrink-0">
-              2
-            </span>
-            <span class="pt-0.5">{{ t("sync.howToStep2") }}</span>
-          </li>
-          <li class="flex items-start gap-2.5 text-xs text-text">
-            <span class="w-5 h-5 rounded-full bg-[var(--pill-bg)] border border-[var(--border)] text-accent font-bold text-[11px] flex items-center justify-center shrink-0">
-              3
-            </span>
-            <span class="pt-0.5">{{ t("sync.howToStep3") }}</span>
-          </li>
-        </ol>
-      </div>
+      <Card class="card-inner">
+        <template #content>
+          <div class="space-y-2.5">
+            <p class="text-xs font-semibold uppercase tracking-wider text-muted m-0">
+              {{ t("sync.howToGetLinkTitle") }}
+            </p>
+            <ol class="m-0 p-0 list-none grid gap-2">
+              <li class="flex items-start gap-2.5 text-xs text-text">
+                <Badge value="1" severity="success" class="shrink-0" />
+                <span class="pt-0.5">{{ t("sync.howToStep1") }}</span>
+              </li>
+              <li class="flex items-start gap-2.5 text-xs text-text">
+                <Badge value="2" severity="success" class="shrink-0" />
+                <span class="pt-0.5">{{ t("sync.howToStep2") }}</span>
+              </li>
+              <li class="flex items-start gap-2.5 text-xs text-text">
+                <Badge value="3" severity="success" class="shrink-0" />
+                <span class="pt-0.5">{{ t("sync.howToStep3") }}</span>
+              </li>
+            </ol>
+          </div>
+        </template>
+      </Card>
 
       <div class="space-y-2">
         <label
@@ -107,22 +103,18 @@
         </div>
 
         <!-- Live validation feedback pill -->
-        <div
-          v-if="inspection.status === 'valid'"
-          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--success-bg)] border border-[var(--success-border)] text-xs text-accent font-medium"
-          role="status"
-        >
-          <CheckCircle2 :size="15" class="shrink-0" />
-          <span>{{ t("sync.validKeyDetected", { key: inspection.maskedKey }) }}</span>
-        </div>
-        <div
-          v-else-if="inspection.status === 'invalid'"
-          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--warning-bg)] border border-[var(--warning-border)] text-xs text-[var(--warning-colour)]"
-          role="status"
-        >
-          <AlertTriangle :size="15" class="shrink-0" />
-          <span>{{ t("sync.invalidKeyHint") }}</span>
-        </div>
+        <Message v-if="inspection.status === 'valid'" severity="success" :closable="false">
+          <div class="flex items-center gap-2 text-xs font-medium">
+            <CheckCircle2 :size="15" class="shrink-0" />
+            <span>{{ t("sync.validKeyDetected", { key: inspection.maskedKey }) }}</span>
+          </div>
+        </Message>
+        <Message v-else-if="inspection.status === 'invalid'" severity="warn" :closable="false">
+          <div class="flex items-center gap-2 text-xs">
+            <AlertTriangle :size="15" class="shrink-0" />
+            <span>{{ t("sync.invalidKeyHint") }}</span>
+          </div>
+        </Message>
 
         <p v-if="clipboardNotice" class="text-xs text-muted m-0" role="status">
           {{ clipboardNotice }}
@@ -131,25 +123,24 @@
     </template>
 
     <!-- Context-aware replacement safety notice (only in settings mode when local data exists) -->
-    <div
-      v-if="requiresAcknowledgement"
-      class="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5 space-y-3"
-    >
-      <div class="flex items-start gap-2.5 text-xs text-[var(--warning-colour)]">
-        <AlertTriangle :size="16" class="shrink-0 mt-0.5" />
-        <p class="m-0 leading-relaxed">{{ t("sync.replaceNotice") }}</p>
+    <Message v-if="requiresAcknowledgement" severity="warn" :closable="false">
+      <div class="space-y-3 w-full">
+        <div class="flex items-start gap-2.5 text-xs">
+          <AlertTriangle :size="16" class="shrink-0 mt-0.5" />
+          <p class="m-0 leading-relaxed">{{ t("sync.replaceNotice") }}</p>
+        </div>
+        <div class="flex items-start gap-2.5">
+          <Checkbox
+            v-model="acknowledged"
+            binary
+            :inputId="checkboxId"
+          />
+          <label :for="checkboxId" class="text-xs text-text font-medium cursor-pointer leading-snug">
+            {{ t("sync.useConnected") }}
+          </label>
+        </div>
       </div>
-      <div class="flex items-start gap-2.5">
-        <Checkbox
-          v-model="acknowledged"
-          binary
-          :inputId="checkboxId"
-        />
-        <label :for="checkboxId" class="text-xs text-text font-medium cursor-pointer leading-snug">
-          {{ t("sync.useConnected") }}
-        </label>
-      </div>
-    </div>
+    </Message>
 
     <Message v-if="failure" severity="error" :closable="false">
       {{ failure }}
@@ -209,7 +200,9 @@ import {
   ShieldCheck,
   X,
 } from "lucide-vue-next";
+import Badge from "primevue/badge";
 import Button from "primevue/button";
+import Card from "primevue/card";
 import Checkbox from "primevue/checkbox";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";

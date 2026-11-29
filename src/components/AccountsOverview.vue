@@ -40,143 +40,162 @@
               <History :size="14" />
               <span>{{ t("accounts.manageDeposits") }}</span>
             </Button>
-            <RouterLink
-              to="/settings/accounts"
-              class="inline-flex items-center justify-center w-9 h-9 rounded-full text-muted hover:bg-[var(--surface-card-hover)] hover:text-accent transition-colors"
-              aria-label="Configure accounts"
+            <Button
+              asChild
+              v-slot="slotProps"
+              variant="text"
+              severity="secondary"
+              rounded
+              size="small"
             >
-              <Settings :size="17" />
-            </RouterLink>
+              <RouterLink
+                to="/settings/accounts"
+                :class="[
+                  slotProps.class,
+                  'inline-flex items-center justify-center w-9! h-9! p-0! no-underline',
+                ]"
+                aria-label="Configure accounts"
+              >
+                <Settings :size="17" />
+              </RouterLink>
+            </Button>
           </div>
         </div>
 
         <!-- Hero Combined Total Money Card -->
-        <div class="p-3.5 sm:p-5 rounded-2xl bg-gradient-to-br from-[var(--surface-card)] to-[var(--surface-card-hover)] border border-white/10 shadow-sm">
-          <div class="grid gap-1">
-            <span class="text-[11px] uppercase tracking-wider text-accent font-semibold">
-              {{ t("accounts.heroLabel") }}
-            </span>
-            <strong class="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-text font-heading">
-              {{ store.displayMoney(store.totalMoney) }}
-            </strong>
-            <p
-              v-if="netWorthComparison"
-              class="text-xs inline-flex items-center gap-1.5 mt-1 mb-0 font-medium"
-              :class="netWorthComparison.isPositive ? 'text-accent' : 'text-muted'"
-            >
-              <TrendingUp v-if="netWorthComparison.isPositive" :size="14" />
-              <TrendingDown v-else :size="14" />
-              <span>{{ netWorthComparison.label }}</span>
-            </p>
-          </div>
-        </div>
+        <Card class="highlighted">
+          <template #content>
+            <div class="grid gap-1">
+              <span class="text-[11px] uppercase tracking-wider text-accent font-semibold">
+                {{ t("accounts.heroLabel") }}
+              </span>
+              <strong class="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-heading">
+                {{ store.displayMoney(store.totalMoney) }}
+              </strong>
+              <p
+                v-if="netWorthComparison"
+                class="text-xs inline-flex items-center gap-1.5 mt-1 mb-0 font-medium"
+                :class="netWorthComparison.isPositive ? 'text-accent' : 'text-white/75'"
+              >
+                <TrendingUp v-if="netWorthComparison.isPositive" :size="14" />
+                <TrendingDown v-else :size="14" />
+                <span>{{ netWorthComparison.label }}</span>
+              </p>
+            </div>
+          </template>
+        </Card>
 
         <!-- Initial Global Baseline Status Callout -->
-        <div
+        <Message
           v-if="spendComparison.hasBaseline"
-          class="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs"
-          :class="
-            spendComparison.isOver
-              ? 'bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-colour)]'
-              : 'bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success-colour)]'
-          "
+          :severity="spendComparison.isOver ? 'error' : 'success'"
+          :closable="false"
         >
-          <div class="shrink-0 mt-0.5">
-            <AlertCircle v-if="spendComparison.isOver" :size="17" />
-            <CheckCircle2 v-else :size="17" />
+          <div class="flex items-start gap-2.5 text-xs">
+            <div class="shrink-0 mt-0.5">
+              <AlertCircle v-if="spendComparison.isOver" :size="17" />
+              <CheckCircle2 v-else :size="17" />
+            </div>
+            <div class="grid gap-0.5">
+              <strong class="text-xs sm:text-sm font-bold">
+                {{
+                  spendComparison.isOver
+                    ? t("accounts.baselineOver")
+                    : t("accounts.baselineUnder")
+                }}
+              </strong>
+              <p class="text-[11px] sm:text-xs m-0 opacity-90">{{ spendComparison.label }}</p>
+            </div>
           </div>
-          <div class="grid gap-0.5">
-            <strong class="text-xs sm:text-sm font-bold">
-              {{
-                spendComparison.isOver
-                  ? t("accounts.baselineOver")
-                  : t("accounts.baselineUnder")
-              }}
-            </strong>
-            <p class="text-[11px] sm:text-xs m-0 opacity-90">{{ spendComparison.label }}</p>
+        </Message>
+        <Message v-else severity="secondary" :closable="false">
+          <div class="flex items-center gap-2 text-xs text-muted">
+            <Sparkles :size="14" class="shrink-0 text-accent" />
+            <span>{{ t("accounts.baselineEmpty") }}</span>
           </div>
-        </div>
-        <div
-          v-else
-          class="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] text-xs text-muted"
-        >
-          <Sparkles :size="14" class="shrink-0 text-accent" />
-          <span>{{ t("accounts.baselineEmpty") }}</span>
-        </div>
+        </Message>
 
         <!-- Dual Accounts Grid -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
           <!-- Global Spending Account -->
-          <article class="p-3.5 sm:p-4 rounded-2xl bg-[var(--surface-card)] border border-[var(--border)] grid gap-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 text-sm font-semibold text-text">
-                <Wallet :size="16" class="text-muted" />
-                <strong>Global Account</strong>
-              </div>
-              <Tag :value="t('accounts.everydayPurchases')" severity="secondary" class="text-[10px]!" />
-            </div>
+          <Card class="card-inner">
+            <template #content>
+              <div class="grid gap-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 text-sm font-semibold text-text">
+                    <Wallet :size="16" class="text-muted" />
+                    <strong>Global Account</strong>
+                  </div>
+                  <Tag :value="t('accounts.everydayPurchases')" severity="secondary" class="text-[10px]!" />
+                </div>
 
-            <div class="grid gap-1.5">
-              <div class="grid">
-                <span class="text-[11px] text-muted">{{ t("accounts.currentBalance") }}</span>
-                <strong class="text-xl sm:text-2xl font-bold tabular-nums text-text">
-                  {{ store.displayMoney(store.globalBalance) }}
-                </strong>
+                <div class="grid gap-1.5">
+                  <div class="grid">
+                    <span class="text-[11px] text-muted">{{ t("accounts.currentBalance") }}</span>
+                    <strong class="text-xl sm:text-2xl font-bold tabular-nums text-text">
+                      {{ store.displayMoney(store.globalBalance) }}
+                    </strong>
+                  </div>
+                  <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
+                    <span class="text-muted">{{ t("accounts.everydaySpent") }}</span>
+                    <span class="font-mono text-text">{{ store.displayMoney(store.balances.globalSpent) }}</span>
+                  </div>
+                  <div
+                    v-if="store.initialGlobalNZD"
+                    class="flex flex-wrap justify-between items-baseline gap-x-3 gap-y-0.5 pt-1.5 border-t border-white/8 text-xs"
+                  >
+                    <span class="text-muted shrink-0">{{ t("accounts.initialBaseline") }}</span>
+                    <span class="font-mono text-text text-right">
+                      {{ store.displayMoney(store.initialGlobalNZD) }}
+                      <template v-if="store.initialGlobalUSD">
+                        (${{ (store.initialGlobalUSD / 100).toFixed(2) }} USD)
+                      </template>
+                    </span>
+                  </div>
+                </div>
               </div>
-              <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
-                <span class="text-muted">{{ t("accounts.everydaySpent") }}</span>
-                <span class="font-mono text-text">{{ store.displayMoney(store.balances.globalSpent) }}</span>
-              </div>
-              <div
-                v-if="store.initialGlobalNZD"
-                class="flex flex-wrap justify-between items-baseline gap-x-3 gap-y-0.5 pt-1.5 border-t border-white/8 text-xs"
-              >
-                <span class="text-muted shrink-0">{{ t("accounts.initialBaseline") }}</span>
-                <span class="font-mono text-text text-right">
-                  {{ store.displayMoney(store.initialGlobalNZD) }}
-                  <template v-if="store.initialGlobalUSD">
-                    (${{ (store.initialGlobalUSD / 100).toFixed(2) }} USD)
-                  </template>
-                </span>
-              </div>
-            </div>
-          </article>
+            </template>
+          </Card>
 
           <!-- NZ Savings Account -->
-          <article class="p-3.5 sm:p-4 rounded-2xl bg-[var(--surface-card)] border border-[var(--border)] grid gap-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 text-sm font-semibold text-text">
-                <PiggyBank :size="16" class="text-accent" />
-                <strong>NZ Account</strong>
-              </div>
-              <Tag :value="t('accounts.salarySavings')" severity="success" class="text-[10px]!" />
-            </div>
+          <Card class="card-inner">
+            <template #content>
+              <div class="grid gap-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 text-sm font-semibold text-text">
+                    <PiggyBank :size="16" class="text-accent" />
+                    <strong>NZ Account</strong>
+                  </div>
+                  <Tag :value="t('accounts.salarySavings')" severity="success" class="text-[10px]!" />
+                </div>
 
-            <div class="grid gap-1.5">
-              <div class="grid">
-                <span class="text-[11px] text-muted">{{ t("accounts.currentSavings") }}</span>
-                <strong class="text-xl sm:text-2xl font-bold tabular-nums text-accent">
-                  {{ store.displayMoney(store.nzBalance) }}
-                </strong>
+                <div class="grid gap-1.5">
+                  <div class="grid">
+                    <span class="text-[11px] text-muted">{{ t("accounts.currentSavings") }}</span>
+                    <strong class="text-xl sm:text-2xl font-bold tabular-nums text-accent">
+                      {{ store.displayMoney(store.nzBalance) }}
+                    </strong>
+                  </div>
+                  <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
+                    <span class="text-muted">{{ t("accounts.spentFromSavings") }}</span>
+                    <span class="font-mono text-text">{{ store.displayMoney(store.balances.nzSpent) }}</span>
+                  </div>
+                  <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
+                    <span class="text-muted">{{ t("accounts.savingsDeposits") }}</span>
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="small"
+                      class="p-0! h-auto! font-mono text-xs underline"
+                      @click="showManageDepositsModal = true"
+                    >
+                      {{ t("accounts.recordedDeposits", { count: store.savingsRecords.length }) }}
+                    </Button>
+                  </div>
+                </div>
               </div>
-              <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
-                <span class="text-muted">{{ t("accounts.spentFromSavings") }}</span>
-                <span class="font-mono text-text">{{ store.displayMoney(store.balances.nzSpent) }}</span>
-              </div>
-              <div class="flex justify-between items-baseline gap-2 pt-1.5 border-t border-white/8 text-xs">
-                <span class="text-muted">{{ t("accounts.savingsDeposits") }}</span>
-                <Button
-                  type="button"
-                  variant="link"
-                  size="small"
-                  class="p-0! h-auto! font-mono text-xs underline"
-                  @click="showManageDepositsModal = true"
-                >
-                  {{ t("accounts.recordedDeposits", { count: store.savingsRecords.length }) }}
-                </Button>
-              </div>
-            </div>
-          </article>
+            </template>
+          </Card>
         </div>
       </div>
 

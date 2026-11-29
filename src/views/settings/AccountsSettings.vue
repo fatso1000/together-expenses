@@ -1,124 +1,175 @@
 <template>
-  <section class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 md:p-6 shadow-sm space-y-5">
-    <div class="space-y-1">
-      <div class="flex items-center gap-2.5 text-[var(--text-color)]">
-        <Wallet class="text-accent" :size="20" />
-        <h2 class="text-lg font-bold text-text m-0">{{ t("settings.accountsSetup") }}</h2>
-      </div>
-      <p class="text-xs text-muted m-0">
-        {{ t("settings.accountsDescription") }}
-      </p>
-    </div>
-
-    <form class="space-y-4" @submit.prevent="saveAccountsSetup">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>{{ t("settings.globalUsd") }}</span>
-          <InputText
-            v-model="usdInitial"
-            inputmode="decimal"
-            placeholder="e.g. 5000.00"
-            fluid
-            @input="convertUsdToNzd"
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>{{ t("settings.globalNzd") }}</span>
-          <InputText
-            v-model="nzdInitial"
-            inputmode="decimal"
-            placeholder="e.g. 8200.00"
-            fluid
-          />
-        </label>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-black/20 border border-[var(--border)] rounded-xl text-xs text-muted">
-        <span>
-          Reference rate: 1 NZD = {{ store.rates.rate ?? "..." }} USD ({{ store.rates.status }})
-        </span>
-        <Button
-          type="button"
-          variant="text"
-          size="small"
-          class="inline-flex items-center gap-1.5 text-xs py-1 px-2"
-          @click="
-            store.rates.refresh();
-            convertUsdToNzd();
-          "
-        >
-          <RefreshCw :size="13" />
-          <span>{{ t("settings.updateConversion") }}</span>
-        </Button>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>{{ t("settings.nzAccountNzd") }}</span>
-          <InputText
-            v-model="nzSavingsInitial"
-            inputmode="decimal"
-            placeholder="e.g. 2000.00"
-            fluid
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>{{ t("settings.salaryNzd") }}</span>
-          <InputText
-            v-model="weeklySalaryInput"
-            inputmode="decimal"
-            placeholder="e.g. 1200.00"
-            fluid
-          />
-        </label>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <label for="accounts-pay-day">{{ t("settings.salaryPaymentDay") }}</label>
-          <Select
-            v-model="payDayOfWeekInput"
-            inputId="accounts-pay-day"
-            :options="dayOptions"
-            optionLabel="label"
-            optionValue="value"
-            fluid
-          />
+  <Card>
+    <template #content>
+      <div class="space-y-5">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2.5 text-[var(--text-color)]">
+            <div class="w-9 h-9 rounded-xl bg-black/25 border border-white/8 text-accent flex items-center justify-center shrink-0">
+              <Wallet :size="18" />
+            </div>
+            <div class="min-w-0">
+              <h2 class="text-lg font-bold text-text m-0">{{ t("settings.accountsSetup") }}</h2>
+              <p class="text-xs text-muted m-0">
+                {{ t("settings.accountsDescription") }}
+              </p>
+            </div>
+          </div>
         </div>
-        <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <label for="accounts-pay-date">{{ t("weeklyLimit.pickFromDate") }}</label>
-          <DatePicker
-            v-model="selectedPayDate"
-            inputId="accounts-pay-date"
-            dateFormat="yy-mm-dd"
-            showIcon
-            iconDisplay="input"
-            fluid
-          />
+
+        <!-- Visual Accounts Snapshot Strip -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <Card class="card-inner">
+            <template #content>
+              <div class="grid gap-1">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  {{ t("accounts.globalShort") }}
+                </span>
+                <strong class="text-lg font-bold font-heading tabular-nums text-text">
+                  {{ store.displayMoney(store.globalBalance) }}
+                </strong>
+                <small class="text-[11px] text-muted">{{ t("accounts.everydayPurchases") }}</small>
+              </div>
+            </template>
+          </Card>
+          <Card class="card-inner">
+            <template #content>
+              <div class="grid gap-1">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  {{ t("accounts.nzShort") }}
+                </span>
+                <strong class="text-lg font-bold font-heading tabular-nums text-accent">
+                  {{ store.displayMoney(store.nzBalance) }}
+                </strong>
+                <small class="text-[11px] text-muted">{{ t("accounts.salarySavings") }}</small>
+              </div>
+            </template>
+          </Card>
+          <Card class="card-inner">
+            <template #content>
+              <div class="grid gap-1">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  {{ t("weeklyLimit.salaryLabel") }}
+                </span>
+                <strong class="text-lg font-bold font-heading tabular-nums text-text">
+                  {{ store.displayMoney(store.salary.weeklyAverageNZD) }}
+                </strong>
+                <small class="text-[11px] text-muted">{{ t(`days.${store.payDayOfWeek}`) }}</small>
+              </div>
+            </template>
+          </Card>
         </div>
+
+        <form class="space-y-4" @submit.prevent="saveAccountsSetup">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("settings.globalUsd") }}</span>
+              <InputText
+                v-model="usdInitial"
+                inputmode="decimal"
+                placeholder="e.g. 5000.00"
+                fluid
+                @input="convertUsdToNzd"
+              />
+            </label>
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("settings.globalNzd") }}</span>
+              <InputText
+                v-model="nzdInitial"
+                inputmode="decimal"
+                placeholder="e.g. 8200.00"
+                fluid
+              />
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-black/20 border border-[var(--border)] rounded-xl text-xs text-muted">
+            <span>
+              Reference rate: 1 NZD = {{ store.rates.rate ?? "..." }} USD ({{ store.rates.status }})
+            </span>
+            <Button
+              type="button"
+              variant="text"
+              size="small"
+              class="inline-flex items-center gap-1.5 text-xs py-1 px-2"
+              @click="
+                store.rates.refresh();
+                convertUsdToNzd();
+              "
+            >
+              <RefreshCw :size="13" />
+              <span>{{ t("settings.updateConversion") }}</span>
+            </Button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("settings.nzAccountNzd") }}</span>
+              <InputText
+                v-model="nzSavingsInitial"
+                inputmode="decimal"
+                placeholder="e.g. 2000.00"
+                fluid
+              />
+            </label>
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("settings.salaryNzd") }}</span>
+              <InputText
+                v-model="weeklySalaryInput"
+                inputmode="decimal"
+                placeholder="e.g. 1200.00"
+                fluid
+              />
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <label for="accounts-pay-day">{{ t("settings.salaryPaymentDay") }}</label>
+              <Select
+                v-model="payDayOfWeekInput"
+                inputId="accounts-pay-day"
+                :options="dayOptions"
+                optionLabel="label"
+                optionValue="value"
+                fluid
+              />
+            </div>
+            <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <label for="accounts-pay-date">{{ t("weeklyLimit.pickFromDate") }}</label>
+              <DatePicker
+                v-model="selectedPayDate"
+                inputId="accounts-pay-date"
+                dateFormat="yy-mm-dd"
+                showIcon
+                iconDisplay="input"
+                fluid
+              />
+            </div>
+          </div>
+
+          <p class="text-xs text-muted -mt-2 mb-3">
+            {{ t("settings.salaryPaymentDayHint") }}
+          </p>
+
+          <Message v-if="error" severity="error" :closable="false">
+            {{ error }}
+          </Message>
+
+          <div class="flex justify-start pt-1">
+            <Button
+              type="submit"
+              severity="primary"
+              :disabled="accountsBusy"
+              class="inline-flex items-center gap-2"
+            >
+              <Check v-if="accountsSaved" :size="16" />
+              <span>{{ accountsSaved ? t("common.saved") || "Saved" : t("settings.saveAccounts") }}</span>
+            </Button>
+          </div>
+        </form>
       </div>
-
-      <p class="text-xs text-muted -mt-2 mb-3">
-        {{ t("settings.salaryPaymentDayHint") }}
-      </p>
-
-      <Message v-if="error" severity="error" :closable="false">
-        {{ error }}
-      </Message>
-
-      <div class="flex justify-start pt-1">
-        <Button
-          type="submit"
-          severity="primary"
-          :disabled="accountsBusy"
-          class="inline-flex items-center gap-2"
-        >
-          <Check v-if="accountsSaved" :size="16" />
-          <span>{{ accountsSaved ? t("common.saved") || "Saved" : t("settings.saveAccounts") }}</span>
-        </Button>
-      </div>
-    </form>
-  </section>
+    </template>
+  </Card>
 </template>
 
 <script setup lang="ts">
@@ -128,6 +179,7 @@ import { parseOptionalMoney, parseIsoDate, formatIsoDate } from "@/lib/finance";
 import { Wallet, RefreshCw, Check } from "lucide-vue-next";
 import { t } from "@/lib/i18n";
 import Button from "primevue/button";
+import Card from "primevue/card";
 import InputText from "primevue/inputtext";
 import Select from "primevue/select";
 import DatePicker from "primevue/datepicker";

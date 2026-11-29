@@ -2,56 +2,32 @@
   <div class="w-full">
     <div
       v-if="rows.length"
-      class="grid grid-cols-1 md:grid-cols-[minmax(220px,280px)_1fr] items-center justify-items-center md:justify-items-stretch gap-4 md:gap-7"
+      class="grid grid-cols-1 md:grid-cols-[minmax(220px,260px)_1fr] items-center justify-items-center md:justify-items-stretch gap-5 md:gap-7"
     >
       <div class="relative w-full max-w-[240px] aspect-square">
-        <svg viewBox="0 0 200 200" class="w-full h-full" aria-hidden="true">
-          <circle
-            cx="100"
-            cy="100"
-            :r="radius"
-            fill="transparent"
-            stroke="var(--border)"
-            stroke-width="26"
-          />
+        <Doughnut :data="chartData" :options="chartOptions" />
 
-          <circle
-            v-for="slice in slices"
-            :key="slice.category"
-            cx="100"
-            cy="100"
-            :r="radius"
-            fill="transparent"
-            :stroke="slice.color"
-            :stroke-width="(hoveredCategory ?? selectedCategory) === slice.category ? 32 : 26"
-            :stroke-dasharray="slice.strokeDasharray"
-            :stroke-dashoffset="slice.strokeDashoffset"
-            class="cursor-pointer transition-all duration-200"
-            transform="rotate(-90 100 100)"
-            @mouseenter="hoveredCategory = slice.category"
-            @mouseleave="hoveredCategory = null"
-            @click="toggleCategory(slice.category)"
-          />
-        </svg>
-
-        <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-2.5">
-          <span class="text-xs font-semibold text-muted max-w-[110px] truncate">
+        <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-6">
+          <span class="text-xs font-semibold text-muted max-w-[120px] truncate">
             {{ activeCategory ? categoryLabel(activeCategory.category) : t("reports.donutTotal") }}
           </span>
-          <strong class="text-lg font-extrabold text-text tabular-nums my-0.5">
+          <strong class="text-lg font-extrabold font-heading text-text tabular-nums my-0.5">
             {{ store.displayMoney(activeCategory ? activeCategory.amount : sum) }}
           </strong>
-          <span class="text-[11px] text-muted">
+          <span class="text-[11px] text-muted tabular-nums">
             {{ activeCategory ? t("reports.donutOfTotal", { percent: Math.round(activeCategory.percent) }) : "" }}
           </span>
         </div>
       </div>
 
-      <div class="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2.5 w-full">
-        <div
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(175px,1fr))] gap-2.5 w-full">
+        <Button
           v-for="row in rows"
           :key="row.category"
-          class="flex items-center gap-2.5 px-3 py-2 rounded-xl border cursor-pointer transition-all"
+          type="button"
+          variant="text"
+          severity="secondary"
+          class="flex! items-center! justify-start! gap-2.5! px-3! py-2.5! rounded-xl! border! text-left! transition-all! duration-150! w-full!"
           :style="categorySurfaceStyle(categoryColor(row.category), { selected: (hoveredCategory ?? selectedCategory) === row.category })"
           @mouseenter="hoveredCategory = row.category"
           @mouseleave="hoveredCategory = null"
@@ -61,15 +37,18 @@
           <div class="flex-1 min-w-0 grid gap-0.5">
             <div class="flex items-baseline justify-between gap-1.5">
               <span class="text-xs font-semibold text-text truncate">{{ categoryLabel(row.category) }}</span>
-              <span class="text-[11px] font-bold text-muted">{{ Math.round(row.percent) }}%</span>
+              <span class="text-[11px] font-bold text-muted tabular-nums">{{ Math.round(row.percent) }}%</span>
             </div>
-            <span class="text-xs text-text tabular-nums">{{ store.displayMoney(row.amount) }}</span>
+            <span class="text-xs text-text tabular-nums font-normal">{{ store.displayMoney(row.amount) }}</span>
           </div>
-        </div>
+        </Button>
       </div>
     </div>
 
-    <div v-else class="p-8 text-center">
+    <div
+      v-else
+      class="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-card)]/40 p-8 text-center"
+    >
       <p class="text-sm text-muted m-0">{{ t("reports.noExpensesPeriod") }}</p>
     </div>
   </div>
@@ -77,12 +56,16 @@
 
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
+import { Doughnut } from "vue-chartjs";
+import type { ChartData, ChartOptions } from "chart.js";
+import Button from "primevue/button";
 import { useExpenses } from "@/stores/expenses";
 import { categoryTotals } from "@/lib/finance";
 import {
   categorySurfaceStyle,
   resolveCategoryColor,
 } from "@/lib/category-style";
+import { CHART_PALETTE, centsToDollars } from "@/lib/charts";
 import CategoryIcon from "@/components/CategoryIcon.vue";
 import { useI18n } from "@/lib/i18n";
 import type { Expense } from "@/lib/types";
@@ -108,32 +91,65 @@ function categoryColor(catName: string): string {
   return resolveCategoryColor(catName, store.categoryDefinitions);
 }
 
-const radius = 70;
-const circumference = 2 * Math.PI * radius;
-
-const slices = computed(() => {
-  let accumulatedPercent = 0;
-  return rows.value.map((row) => {
-    const strokeDasharray = `${(row.percent / 100) * circumference} ${circumference}`;
-    const strokeDashoffset = -((accumulatedPercent / 100) * circumference);
-    accumulatedPercent += row.percent;
-    return {
-      category: row.category,
-      amount: row.amount,
-      percent: row.percent,
-      color: categoryColor(row.category),
-      strokeDasharray,
-      strokeDashoffset,
-    };
-  });
-});
-
 const activeCategory = computed(() => {
   const target = hoveredCategory.value ?? selectedCategory.value;
   if (target) {
     const found = rows.value.find((r) => r.category === target);
     if (found) return found;
   }
-  return rows.value[0] ?? null;
+  return null;
 });
+
+const chartData = computed<ChartData<"doughnut">>(() => ({
+  labels: rows.value.map((row) => categoryLabel(row.category)),
+  datasets: [
+    {
+      data: rows.value.map((row) => centsToDollars(row.amount)),
+      backgroundColor: rows.value.map((row) => categoryColor(row.category)),
+      borderColor: "rgba(12, 20, 18, 0.72)",
+      borderWidth: 2,
+      hoverOffset: 8,
+    },
+  ],
+}));
+
+const chartOptions = computed<ChartOptions<"doughnut">>(() => ({
+  responsive: true,
+  maintainAspectRatio: true,
+  cutout: "70%",
+  onHover(_event, elements) {
+    if (elements.length > 0) {
+      const idx = elements[0].index;
+      hoveredCategory.value = rows.value[idx]?.category ?? null;
+    } else {
+      hoveredCategory.value = null;
+    }
+  },
+  onClick(_event, elements) {
+    if (elements.length > 0) {
+      const idx = elements[0].index;
+      const cat = rows.value[idx]?.category;
+      if (cat) toggleCategory(cat);
+    }
+  },
+  plugins: {
+    legend: { display: false },
+    tooltip: {
+      backgroundColor: CHART_PALETTE.tooltipBg,
+      titleColor: CHART_PALETTE.text,
+      bodyColor: CHART_PALETTE.text,
+      borderColor: CHART_PALETTE.tooltipBorder,
+      borderWidth: 1,
+      padding: 10,
+      cornerRadius: 10,
+      callbacks: {
+        label(context) {
+          const row = rows.value[context.dataIndex];
+          if (!row) return "";
+          return ` ${store.displayMoney(row.amount)} (${Math.round(row.percent)}%)`;
+        },
+      },
+    },
+  },
+}));
 </script>

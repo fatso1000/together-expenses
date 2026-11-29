@@ -17,6 +17,8 @@ import DataSettings from "@/views/settings/DataSettings.vue";
 import { i18nPlugin } from "@/lib/i18n";
 import "@/styles.css";
 import PrimeVue from "primevue/config";
+import ToastService from "primevue/toastservice";
+import ConfirmationService from "primevue/confirmationservice";
 import { definePreset } from "@primeuix/themes";
 import Aura from "@primeuix/themes/aura";
 import { DrawerPreset } from "@/theme";
@@ -24,6 +26,7 @@ import { DrawerPreset } from "@/theme";
 const ExpensesTheme = definePreset(Aura, {
   ...DrawerPreset,
   semantic: {
+    ...DrawerPreset.semantic,
     typography: {
       fontFamily: "'Meiryo UI', Meiryo, sans-serif",
     },
@@ -123,6 +126,8 @@ app.use(PrimeVue, {
   },
   license: import.meta.env.VITE_PRIMEVUE_LICENSE,
 });
+app.use(ToastService);
+app.use(ConfirmationService);
 app.use(createPinia());
 app.use(router);
 app.use(i18nPlugin);

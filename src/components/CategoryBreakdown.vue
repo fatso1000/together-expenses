@@ -12,15 +12,18 @@
           <strong class="font-medium text-text">{{ categoryLabel(row.category) }}</strong>
           <span class="text-text tabular-nums">{{ store.displayMoney(row.amount) }}</span>
         </div>
-        <div class="w-full h-1 rounded bg-[var(--border)] overflow-hidden">
-          <span
-            class="block h-full rounded"
-            :style="{
-              width: `${row.percent}%`,
-              backgroundColor: resolveCategoryColor(row.category, store.categoryDefinitions),
-            }"
-          />
-        </div>
+        <ProgressBar
+          :value="Math.round(row.percent)"
+          :showValue="false"
+          class="h-1.5!"
+          :pt="{
+            value: {
+              style: {
+                backgroundColor: resolveCategoryColor(row.category, store.categoryDefinitions),
+              },
+            },
+          }"
+        />
       </div>
       <span class="text-xs text-muted w-8 text-right tabular-nums">
         {{ Math.round(row.percent) }}%
@@ -35,6 +38,7 @@
 <script setup lang="ts">
 import { useExpenses } from "@/stores/expenses";
 import { computed } from "vue";
+import ProgressBar from "primevue/progressbar";
 import CategoryIcon from "@/components/CategoryIcon.vue";
 import {
   categorySurfaceStyle,

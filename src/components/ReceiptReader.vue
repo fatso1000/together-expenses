@@ -5,7 +5,7 @@
       <strong class="text-base">{{ t("receipt.title") }}</strong>
     </div>
 
-    <div v-if="isLocalDesktopApp()" class="flex items-center">
+    <div v-if="aiProviderInfo.ready" class="flex items-center">
       <div
         class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-text"
         :title="t('receipt.gemmaTooltip')"
@@ -13,7 +13,7 @@
         <Checkbox v-model="useGemma" binary inputId="gemma-ocr-toggle" />
         <label for="gemma-ocr-toggle" class="inline-flex items-center gap-1.5 cursor-pointer select-none">
           <Sparkles :size="15" class="text-accent" />
-          <span>{{ t("receipt.gemmaAiParser", { model: getOllamaModel() }) }}</span>
+          <span>{{ t("receipt.aiParser", { provider: aiProviderInfo.shortName, model: aiProviderInfo.model }) }}</span>
         </label>
       </div>
     </div>
@@ -161,12 +161,14 @@ import Checkbox from "primevue/checkbox";
 import Slider from "primevue/slider";
 import Message from "primevue/message";
 import { parseReceipt, type ReceiptSuggestion } from "@/lib/receipt";
-import { parseReceiptWithGemma, getOllamaModel, isLocalDesktopApp } from "@/lib/ollama";
+import { parseReceiptWithGemma } from "@/lib/ollama";
+import { getActiveProviderDisplay } from "@/lib/ai-provider";
 import { t } from "@/lib/i18n";
 import { useExpenses } from "@/stores/expenses";
 
 const store = useExpenses();
-const useGemma = shallowRef(isLocalDesktopApp());
+const aiProviderInfo = getActiveProviderDisplay();
+const useGemma = shallowRef(aiProviderInfo.ready);
 const emit = defineEmits<{
   result: [suggestion: ReceiptSuggestion, imageUrl?: string];
 }>();
@@ -222,8 +224,8 @@ async function scan() {
     );
     if (!signal.aborted) {
       let suggestion: ReceiptSuggestion;
-      if (isLocalDesktopApp() && useGemma.value) {
-        status.value = t("receipt.extractingWithGemma", { model: getOllamaModel() });
+      if (aiProviderInfo.ready && useGemma.value) {
+        status.value = t("receipt.extractingWithGemma", { model: aiProviderInfo.model });
         try {
           suggestion = await parseReceiptWithGemma(
             text,

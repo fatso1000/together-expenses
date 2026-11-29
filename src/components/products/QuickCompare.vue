@@ -172,14 +172,16 @@
         {{ status }}
       </p>
 
-      <details v-if="recognized" class="grid gap-2">
-        <summary class="cursor-pointer text-sm font-medium text-text">
-          {{ t("products.readText") }}
-        </summary>
-        <pre class="whitespace-pre-wrap break-words text-xs font-mono m-0 pt-2">{{
-          recognized
-        }}</pre>
-      </details>
+      <Accordion v-if="recognized">
+        <AccordionPanel value="recognized">
+          <AccordionHeader>{{ t("products.readText") }}</AccordionHeader>
+          <AccordionContent>
+            <pre class="whitespace-pre-wrap break-words text-xs font-mono m-0 pt-1">{{
+              recognized
+            }}</pre>
+          </AccordionContent>
+        </AccordionPanel>
+      </Accordion>
     </div>
   </Drawer>
 </template>
@@ -193,6 +195,10 @@ import {
   useTemplateRef,
 } from "vue";
 import { X, Camera, ImagePlus } from "lucide-vue-next";
+import Accordion from "primevue/accordion";
+import AccordionPanel from "primevue/accordionpanel";
+import AccordionHeader from "primevue/accordionheader";
+import AccordionContent from "primevue/accordioncontent";
 import Drawer from "primevue/drawer";
 import Button from "primevue/button";
 import Message from "primevue/message";

@@ -1,6 +1,6 @@
 # Vue.js & Front-End Code Style Guide
 
-This document outlines the standard coding practices and rules for Vue 3 SFCs, PrimeVue, and Tailwind CSS in this project.
+This document outlines the standard coding practices and rules for Vue 3 SFCs, PrimeVue, and Tailwind CSS in this project. For visual craft standards, surface tiers, typography scales, button hierarchy, and copy-paste UI building templates, also follow [UI/UX Craft Guidelines & Building Templates](./ui-craft-guidelines.md).
 
 ## 1. Strict SFC Block Order Rule
 

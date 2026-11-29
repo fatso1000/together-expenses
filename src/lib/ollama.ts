@@ -1,32 +1,23 @@
-import type { PurchaseItem, Category, FrequentPayment, Expense } from "@/lib/types";
+import type { PurchaseItem, Category } from "@/lib/types";
 import type { ReceiptSuggestion } from "@/lib/receipt";
 import { parseMoney, today } from "@/lib/finance";
 import { normalizeUnit } from "@/lib/products";
+import {
+  DEFAULT_OLLAMA_HOST,
+  DEFAULT_OLLAMA_MODEL,
+  checkAiConnection,
+  generateAiJson,
+  getAiConfig,
+  isAiConfigured,
+  isLocalDesktopRuntime,
+  saveAiConfig,
+} from "@/lib/ai-provider";
 
-const DEFAULT_HOST = "http://localhost:11434";
-const DEFAULT_MODEL = "gemma4:e4b";
+const DEFAULT_HOST = DEFAULT_OLLAMA_HOST;
+const DEFAULT_MODEL = DEFAULT_OLLAMA_MODEL;
 
 export function isLocalDesktopApp(): boolean {
-  if (typeof window === "undefined") {
-    return true; // Node test environment
-  }
-  const host = window.location.hostname;
-  const isLocalHost =
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "0.0.0.0" ||
-    host === "::1" ||
-    host === "";
-  const isLocalProtocol =
-    window.location.protocol === "file:" ||
-    window.location.protocol === "app:";
-  const isDesktopContainer = Boolean(
-    (window as any).__TAURI__ ||
-    (window as any).electron ||
-    (typeof navigator !== "undefined" && navigator.userAgent && navigator.userAgent.toLowerCase().includes("electron"))
-  );
-
-  return isLocalHost || isLocalProtocol || isDesktopContainer;
+  return isLocalDesktopRuntime();
 }
 
 export function getOllamaHost(): string {
@@ -43,6 +34,14 @@ export function setOllamaHost(host: string): void {
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("expenses-ollama-host", cleaned || DEFAULT_HOST);
+      const existing = getAiConfig();
+      saveAiConfig({
+        ...existing,
+        ollama: {
+          ...existing.ollama,
+          host: cleaned || DEFAULT_HOST,
+        },
+      });
     }
   } catch {}
 }
@@ -61,6 +60,14 @@ export function setOllamaModel(model: string): void {
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("expenses-ollama-model", cleaned || DEFAULT_MODEL);
+      const existing = getAiConfig();
+      saveAiConfig({
+        ...existing,
+        ollama: {
+          ...existing.ollama,
+          model: cleaned || DEFAULT_MODEL,
+        },
+      });
     }
   } catch {}
 }
@@ -74,70 +81,30 @@ export interface OllamaStatus {
   error?: string;
 }
 
-export async function checkOllamaStatus(customHost?: string, customModel?: string): Promise<OllamaStatus> {
+export async function checkOllamaStatus(
+  customHost?: string,
+  customModel?: string,
+): Promise<OllamaStatus> {
+  const config = getAiConfig();
   const host = (customHost || getOllamaHost()).replace(/\/+$/, "");
   const targetModel = customModel || getOllamaModel();
 
-  if (!isLocalDesktopApp()) {
-    return {
-      ok: false,
+  const status = await checkAiConnection("ollama", {
+    ...config,
+    ollama: {
       host,
       model: targetModel,
-      availableModels: [],
-      isModelPresent: false,
-      error: "AI features are disabled on the hosted web application. Run locally on desktop to use Gemma.",
-    };
-  }
+    },
+  });
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 6000);
-
-  try {
-    const res = await fetch(`${host}/api/tags`, {
-      method: "GET",
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return {
-        ok: false,
-        host,
-        model: targetModel,
-        availableModels: [],
-        isModelPresent: false,
-        error: `Ollama returned HTTP ${res.status}: ${res.statusText}`,
-      };
-    }
-
-    const data = (await res.json()) as { models?: { name: string }[] };
-    const availableModels = (data.models || []).map((m) => m.name);
-    const isModelPresent = availableModels.some(
-      (m) => m.toLowerCase() === targetModel.toLowerCase() || m.toLowerCase().startsWith(targetModel.toLowerCase().split(":")[0]),
-    );
-
-    return {
-      ok: true,
-      host,
-      model: targetModel,
-      availableModels,
-      isModelPresent,
-    };
-  } catch (err) {
-    const message =
-      err instanceof Error && err.name === "AbortError"
-        ? "Connection timed out (6s). Check if Ollama daemon is running."
-        : "Cannot reach Ollama at " + host + ". Ensure Ollama is running (e.g. OLLAMA_ORIGINS=\"*\" ollama serve).";
-    return {
-      ok: false,
-      host,
-      model: targetModel,
-      availableModels: [],
-      isModelPresent: false,
-      error: message,
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
+  return {
+    ok: status.ok,
+    host: status.host || host,
+    model: status.model,
+    availableModels: status.availableModels,
+    isModelPresent: status.isModelPresent,
+    ...(status.error ? { error: status.error } : {}),
+  };
 }
 
 interface RawGemmaReceiptItem {
@@ -167,11 +134,9 @@ export async function parseReceiptWithGemma(
   categoriesList: string[] = [],
   signal?: AbortSignal,
 ): Promise<ReceiptSuggestion> {
-  if (!isLocalDesktopApp()) {
-    throw new Error("AI features are disabled on the hosted web application.");
+  if (!isAiConfigured()) {
+    throw new Error("Configure an AI provider (Ollama, Gemini, Claude, or OpenAI) in AI Settings first.");
   }
-  const host = getOllamaHost();
-  const model = getOllamaModel();
 
   const systemPrompt = `You are a receipt extraction system. Given receipt OCR text, output a strict JSON object with these exact keys:
 - "merchant": string (clean store or merchant name)
@@ -190,34 +155,12 @@ Return ONLY valid JSON. No conversational text, no markdown backticks.`;
 
   const prompt = `Receipt OCR Text:\n"""\n${rawText.slice(0, 4000)}\n"""`;
 
-  const response = await fetch(`${host}/api/generate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+  const parsed = await generateAiJson<RawGemmaReceipt>({
+    systemPrompt,
+    userPrompt: prompt,
+    temperature: 0.1,
     signal,
-    body: JSON.stringify({
-      model,
-      prompt: `${systemPrompt}\n\n${prompt}`,
-      stream: false,
-      format: "json",
-      options: {
-        temperature: 0.1,
-      },
-    }),
   });
-
-  if (!response.ok) {
-    throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
-  }
-
-  const result = (await response.json()) as { response?: string };
-  const rawOutput = (result.response || "").trim();
-
-  let cleanedJson = rawOutput;
-  if (cleanedJson.startsWith("```")) {
-    cleanedJson = cleanedJson.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "");
-  }
-
-  const parsed = JSON.parse(cleanedJson) as RawGemmaReceipt;
 
   // Convert parsed response to ReceiptSuggestion with integer cents
   const merchant = (parsed.merchant || parsed.store || "Unknown Merchant").trim();
@@ -320,11 +263,9 @@ export async function analyzeExpensesWithGemma(
   context: FinancialContext,
   signal?: AbortSignal,
 ): Promise<AiFinancialAnalysis> {
-  if (!isLocalDesktopApp()) {
-    throw new Error("AI features are disabled on the hosted web application.");
+  if (!isAiConfigured()) {
+    throw new Error("Configure an AI provider (Ollama, Gemini, Claude, or OpenAI) in AI Settings first.");
   }
-  const host = getOllamaHost();
-  const model = getOllamaModel();
 
   const contextJson = JSON.stringify(context, null, 2);
 
@@ -335,7 +276,7 @@ export async function analyzeExpensesWithGemma(
     audit: "Provide an overall financial health check comparing month spend, weekly pace, and accounts. Highlight the highest impact money move the user can make today.",
   };
 
-  const systemPrompt = `You are a personal finance advisor powered by local Gemma.
+  const systemPrompt = `You are a personal finance advisor for the Together Expenses app.
 Analyze the user's spending data and respond in strict JSON format matching this schema:
 {
   "headline": "Short punchy 4-8 word title",
@@ -350,44 +291,19 @@ Focus instructions: ${modeInstructions[mode] || modeInstructions.audit}
 All amounts in context are in NZD.
 Return ONLY valid JSON. No conversational preamble, no markdown backticks.`;
 
-  const response = await fetch(`${host}/api/generate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+  const parsed = await generateAiJson<AiFinancialAnalysis>({
+    systemPrompt,
+    userPrompt: `Financial Context Data:\n${contextJson}`,
+    temperature: 0.2,
     signal,
-    body: JSON.stringify({
-      model,
-      prompt: `${systemPrompt}\n\nFinancial Context Data:\n${contextJson}`,
-      stream: false,
-      format: "json",
-      options: {
-        temperature: 0.2,
-      },
-    }),
   });
 
-  if (!response.ok) {
-    throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
-  }
-
-  const result = (await response.json()) as { response?: string };
-  const rawOutput = (result.response || "").trim();
-
-  let cleanedJson = rawOutput;
-  if (cleanedJson.startsWith("```")) {
-    cleanedJson = cleanedJson.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "");
-  }
-
-  try {
-    const parsed = JSON.parse(cleanedJson) as AiFinancialAnalysis;
-    return {
-      headline: parsed.headline || "Weekly Financial Analysis",
-      summary: parsed.summary || "Here is your spending analysis based on recent data.",
-      status: ["on_track", "caution", "critical"].includes(parsed.status) ? parsed.status : "on_track",
-      insights: Array.isArray(parsed.insights) ? parsed.insights : [],
-      recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
-      potentialSavingsNZD: Number(parsed.potentialSavingsNZD) || 0,
-    };
-  } catch (parseErr) {
-    throw new Error("Could not parse JSON response from Ollama: " + cleanedJson.slice(0, 100));
-  }
+  return {
+    headline: parsed.headline || "Weekly Financial Analysis",
+    summary: parsed.summary || "Here is your spending analysis based on recent data.",
+    status: ["on_track", "caution", "critical"].includes(parsed.status) ? parsed.status : "on_track",
+    insights: Array.isArray(parsed.insights) ? parsed.insights : [],
+    recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
+    potentialSavingsNZD: Number(parsed.potentialSavingsNZD) || 0,
+  };
 }

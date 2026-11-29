@@ -15,7 +15,7 @@
     </div>
 
     <!-- Top Bar -->
-    <header class="sticky top-0 z-20 px-4 sm:px-6 py-3.5 backdrop-blur-md bg-[#16201d]/85 border-b border-[var(--border)] flex items-center justify-between gap-3">
+    <header class="sticky top-0 z-20 px-4 sm:px-6 py-3.5 backdrop-blur-md bg-[var(--app-header-bg)] border-b border-[var(--border)] flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 min-w-0">
         <img
           src="/icon.svg"
@@ -65,34 +65,35 @@
       />
 
       <!-- 2. Connect to Existing Database View -->
-      <div
-        v-else-if="viewMode === 'connect'"
-        class="w-full max-w-2xl mx-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7 shadow-lg space-y-5"
-      >
-        <div class="space-y-1">
-          <div class="flex items-center gap-2.5">
-            <div class="w-10 h-10 rounded-xl bg-[var(--success-bg)] text-accent flex items-center justify-center shrink-0">
-              <CloudDownload :size="20" />
+      <Card v-else-if="viewMode === 'connect'" class="w-full max-w-2xl mx-auto">
+        <template #content>
+          <div class="space-y-5">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-xl bg-[var(--success-bg)] text-accent flex items-center justify-center shrink-0">
+                  <CloudDownload :size="20" />
+                </div>
+                <div>
+                  <h1 class="text-2xl font-bold text-text m-0">
+                    {{ t("onboarding.connectTitle") }}
+                  </h1>
+                  <p class="text-xs sm:text-sm text-muted m-0">
+                    {{ t("onboarding.connectDescription") }}
+                  </p>
+                </div>
+              </div>
             </div>
-            <div>
-              <h1 class="text-2xl font-bold text-text m-0">
-                {{ t("onboarding.connectTitle") }}
-              </h1>
-              <p class="text-xs sm:text-sm text-muted m-0">
-                {{ t("onboarding.connectDescription") }}
-              </p>
-            </div>
-          </div>
-        </div>
 
-        <DatabaseConnectCard
-          mode="onboarding"
-          :has-existing-local-data="false"
-          show-back
-          @back="viewMode = 'welcome'"
-          @connected="onDatabaseConnected"
-        />
-      </div>
+            <DatabaseConnectCard
+              mode="onboarding"
+              :has-existing-local-data="false"
+              show-back
+              @back="viewMode = 'welcome'"
+              @connected="onDatabaseConnected"
+            />
+          </div>
+        </template>
+      </Card>
 
       <!-- 3. Guided 5-Step Configure From Scratch Wizard -->
       <div
@@ -100,75 +101,76 @@
         class="w-full max-w-3xl mx-auto space-y-5"
       >
         <!-- Stepper Header -->
-        <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2 text-xs">
-            <span class="font-semibold text-accent">
-              {{
-                t("onboarding.stepOf", {
-                  current: setup.currentStepIndex.value + 1,
-                  total: setup.steps.length,
-                })
-              }}
-            </span>
-            <span class="font-semibold text-text">
-              {{ stepLabel(setup.currentStepId.value) }}
-            </span>
-          </div>
+        <Card class="card-compact">
+          <template #content>
+            <div class="space-y-3">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-semibold text-accent">
+                  {{
+                    t("onboarding.stepOf", {
+                      current: setup.currentStepIndex.value + 1,
+                      total: setup.steps.length,
+                    })
+                  }}
+                </span>
+                <span class="font-semibold text-text">
+                  {{ stepLabel(setup.currentStepId.value) }}
+                </span>
+              </div>
 
-          <!-- Progress Bar -->
-          <div class="w-full h-1.5 rounded-full bg-[var(--border)] overflow-hidden">
-            <div
-              class="h-full rounded-full bg-accent transition-[width] duration-200 ease-out"
-              :style="{ width: `${progressPercent}%` }"
-            />
-          </div>
+              <!-- Progress Bar -->
+              <ProgressBar :value="progressPercent" :showValue="false" class="h-1.5!" />
 
-          <!-- Desktop Clickable Step Pills -->
-          <div class="hidden sm:grid grid-cols-5 gap-1.5 pt-1">
-            <Button
-              v-for="(stepId, index) in setup.steps"
-              :key="stepId"
-              type="button"
-              size="small"
-              :severity="
-                index === setup.currentStepIndex.value
-                  ? 'primary'
-                  : 'secondary'
-              "
-              :variant="
-                index === setup.currentStepIndex.value ? undefined : 'text'
-              "
-              class="text-xs px-2! py-1.5! justify-center truncate"
-              @click="setup.goToStep(stepId)"
-            >
-              <span class="truncate">{{ index + 1 }}. {{ stepLabel(stepId) }}</span>
-            </Button>
-          </div>
-        </div>
+              <!-- Desktop Clickable Step Pills -->
+              <div class="hidden sm:grid grid-cols-5 gap-1.5 pt-1">
+                <Button
+                  v-for="(stepId, index) in setup.steps"
+                  :key="stepId"
+                  type="button"
+                  size="small"
+                  :severity="
+                    index === setup.currentStepIndex.value
+                      ? 'primary'
+                      : 'secondary'
+                  "
+                  :variant="
+                    index === setup.currentStepIndex.value ? undefined : 'text'
+                  "
+                  class="text-xs px-2! py-1.5! justify-center truncate"
+                  @click="setup.goToStep(stepId)"
+                >
+                  <span class="truncate">{{ index + 1 }}. {{ stepLabel(stepId) }}</span>
+                </Button>
+              </div>
+            </div>
+          </template>
+        </Card>
 
         <!-- Active Step Card -->
-        <section class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7 shadow-lg">
-          <OnboardingAccountsStep
-            v-if="setup.currentStepId.value === 'accounts'"
-            :setup="setup"
-          />
-          <OnboardingBudgetStep
-            v-else-if="setup.currentStepId.value === 'budget'"
-            :setup="setup"
-          />
-          <OnboardingCategoriesStep
-            v-else-if="setup.currentStepId.value === 'categories'"
-            :setup="setup"
-          />
-          <OnboardingFrequentStep
-            v-else-if="setup.currentStepId.value === 'frequent'"
-            :setup="setup"
-          />
-          <OnboardingReviewStep
-            v-else
-            :setup="setup"
-          />
-        </section>
+        <Card>
+          <template #content>
+            <OnboardingAccountsStep
+              v-if="setup.currentStepId.value === 'accounts'"
+              :setup="setup"
+            />
+            <OnboardingBudgetStep
+              v-else-if="setup.currentStepId.value === 'budget'"
+              :setup="setup"
+            />
+            <OnboardingCategoriesStep
+              v-else-if="setup.currentStepId.value === 'categories'"
+              :setup="setup"
+            />
+            <OnboardingFrequentStep
+              v-else-if="setup.currentStepId.value === 'frequent'"
+              :setup="setup"
+            />
+            <OnboardingReviewStep
+              v-else
+              :setup="setup"
+            />
+          </template>
+        </Card>
 
         <!-- Navigation Footer -->
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -232,61 +234,69 @@
       </div>
 
       <!-- 4. Sync Ready Completion Screen (when user opted into Cloud Sync) -->
-      <div
+      <Card
         v-else
-        class="w-full max-w-xl mx-auto rounded-2xl border border-[var(--success-border)] bg-[var(--surface)] p-6 sm:p-8 shadow-lg space-y-5 text-center"
+        class="w-full max-w-xl mx-auto border-[var(--success-border)]!"
       >
-        <div class="w-14 h-14 mx-auto rounded-2xl bg-[var(--success-bg)] text-accent flex items-center justify-center">
-          <CheckCircle2 :size="30" />
-        </div>
+        <template #content>
+          <div class="space-y-5 text-center">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-[var(--success-bg)] text-accent flex items-center justify-center">
+              <CheckCircle2 :size="30" />
+            </div>
 
-        <div class="space-y-2">
-          <h1 class="text-2xl sm:text-3xl font-bold text-text m-0">
-            {{ t("onboarding.syncReadyTitle") }}
-          </h1>
-          <p class="text-xs sm:text-sm text-muted m-0 leading-relaxed">
-            {{ t("onboarding.syncReadySubtitle") }}
-          </p>
-        </div>
+            <div class="space-y-2">
+              <h1 class="text-2xl sm:text-3xl font-bold text-text m-0">
+                {{ t("onboarding.syncReadyTitle") }}
+              </h1>
+              <p class="text-xs sm:text-sm text-muted m-0 leading-relaxed">
+                {{ t("onboarding.syncReadySubtitle") }}
+              </p>
+            </div>
 
-        <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-4 space-y-3 text-left">
-          <label for="onboarding-created-link" class="block text-xs font-medium text-muted">
-            {{ t("sync.privateLink") }}
-          </label>
-          <InputText
-            id="onboarding-created-link"
-            :modelValue="createdPrivateLink"
-            readonly
-            class="font-mono text-xs"
-            fluid
-          />
-          <div class="flex flex-wrap items-center gap-2">
+            <Card class="card-inner text-left">
+              <template #content>
+                <div class="space-y-3">
+                  <label for="onboarding-created-link" class="block text-xs font-medium text-muted">
+                    {{ t("sync.privateLink") }}
+                  </label>
+                  <InputText
+                    id="onboarding-created-link"
+                    :modelValue="createdPrivateLink"
+                    readonly
+                    class="font-mono text-xs"
+                    fluid
+                  />
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      severity="secondary"
+                      class="inline-flex items-center gap-2 min-h-11"
+                      @click="copyCreatedLink"
+                    >
+                      <Check v-if="linkCopied" :size="16" />
+                      <Copy v-else :size="16" />
+                      <span>{{ linkCopied ? t("sync.copied") : t("sync.copyLink") }}</span>
+                    </Button>
+                  </div>
+                  <p class="text-xs text-muted m-0">
+                    {{ t("sync.linkNotice") }}
+                  </p>
+                </div>
+              </template>
+            </Card>
+
             <Button
               type="button"
-              severity="secondary"
-              class="inline-flex items-center gap-2 min-h-11"
-              @click="copyCreatedLink"
+              severity="primary"
+              class="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-12 px-6"
+              @click="store.closeOnboarding()"
             >
-              <Check v-if="linkCopied" :size="16" />
-              <Copy v-else :size="16" />
-              <span>{{ linkCopied ? t("sync.copied") : t("sync.copyLink") }}</span>
+              <span>{{ t("onboarding.openDashboard") }}</span>
+              <ArrowRight :size="17" />
             </Button>
           </div>
-          <p class="text-xs text-muted m-0">
-            {{ t("sync.linkNotice") }}
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          severity="primary"
-          class="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-12 px-6"
-          @click="store.closeOnboarding()"
-        >
-          <span>{{ t("onboarding.openDashboard") }}</span>
-          <ArrowRight :size="17" />
-        </Button>
-      </div>
+        </template>
+      </Card>
     </main>
   </div>
 </template>
@@ -304,7 +314,9 @@ import {
   Loader2,
 } from "lucide-vue-next";
 import Button from "primevue/button";
+import Card from "primevue/card";
 import InputText from "primevue/inputtext";
+import ProgressBar from "primevue/progressbar";
 import DatabaseConnectCard from "@/components/data/DatabaseConnectCard.vue";
 import OnboardingWelcome from "@/components/onboarding/OnboardingWelcome.vue";
 import OnboardingAccountsStep from "@/components/onboarding/OnboardingAccountsStep.vue";

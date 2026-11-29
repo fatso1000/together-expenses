@@ -1,29 +1,30 @@
 <template>
-  <div
+  <Message
     v-if="comparison"
-    class="flex items-start gap-2.5 p-3 rounded-xl text-xs"
-    :class="
+    :severity="
       comparison.level === 'high'
-        ? 'bg-[var(--danger-bg)] text-[var(--danger-colour)]'
+        ? 'error'
         : comparison.level === 'low'
-          ? 'bg-[var(--success-bg)] text-[var(--success-colour)]'
-          : 'bg-[var(--surface)] text-muted'
+          ? 'success'
+          : 'secondary'
     "
+    :closable="false"
     :data-level="comparison.level"
-    role="status"
   >
-    <TrendingUp v-if="comparison.level === 'high'" :size="18" class="shrink-0" />
-    <TrendingDown v-else-if="comparison.level === 'low'" :size="18" class="shrink-0" />
-    <Minus v-else :size="18" class="shrink-0" />
-    <div>
-      <strong class="block">{{ label }}</strong>
-      <small class="block mt-1">
-        {{ money(Math.round(comparison.amount)) }}/{{ comparison.label }} ·
-        average {{ money(Math.round(comparison.average)) }}/{{ comparison.label }}
-        · {{ comparison.count }} past purchases
-      </small>
+    <div class="flex items-start gap-2.5 text-xs">
+      <TrendingUp v-if="comparison.level === 'high'" :size="18" class="shrink-0" />
+      <TrendingDown v-else-if="comparison.level === 'low'" :size="18" class="shrink-0" />
+      <Minus v-else :size="18" class="shrink-0" />
+      <div>
+        <strong class="block">{{ label }}</strong>
+        <small class="block mt-1">
+          {{ money(Math.round(comparison.amount)) }}/{{ comparison.label }} ·
+          average {{ money(Math.round(comparison.average)) }}/{{ comparison.label }}
+          · {{ comparison.count }} past purchases
+        </small>
+      </div>
     </div>
-  </div>
+  </Message>
   <p v-else-if="product" class="text-xs text-muted m-0">
     No comparable purchases yet for this measure.
   </p>
@@ -32,6 +33,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { TrendingDown, TrendingUp, Minus } from "lucide-vue-next";
+import Message from "primevue/message";
 import type { PurchaseItem, Product, Expense } from "@/lib/types";
 import { comparePrice } from "@/lib/products";
 import { money } from "@/lib/finance";

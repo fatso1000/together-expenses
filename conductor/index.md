@@ -10,6 +10,7 @@
 
 - [Workflow](./workflow.md)
 - [Code Style Guides](./code_styleguides/)
+- [UI/UX Craft Guidelines & Building Templates](./code_styleguides/ui-craft-guidelines.md)
 
 ## Tracks
 

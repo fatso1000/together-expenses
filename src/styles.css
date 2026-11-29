@@ -22,6 +22,7 @@
   --color-info: var(--info);
   --color-info-colour: var(--info-colour);
   --color-on-accent: var(--on-accent);
+  --color-text: var(--text-color);
   --color-surface-card: var(--surface-card);
   --color-surface-card-hover: var(--surface-card-hover);
 }
@@ -169,54 +170,48 @@ h6,
 
 /* PrimeVue Card Base & Variants */
 .p-card {
-  --p-card-background: var(--glass-card-bg);
+  --p-card-background: var(--surface);
   --p-card-color: var(--text-color);
-  --p-card-border-radius: var(--radius);
-  --p-card-shadow: var(--glass-card-shadow);
-  background: var(--glass-card-bg);
+  --p-card-border-radius: 1rem;
+  --p-card-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+  background: var(--p-card-background);
   border: var(--glass-card-border);
-  box-shadow: var(--glass-card-shadow);
-  border-radius: var(--radius);
+  box-shadow: var(--p-card-shadow);
+  border-radius: var(--p-card-border-radius);
   color: var(--text-color);
 }
 
 .total-card {
   background: linear-gradient(
     135deg,
-    rgba(16, 48, 40, 0.88) 0%,
-    rgba(10, 30, 25, 0.94) 100%
+    color-mix(in srgb, var(--accent) 22%, rgba(16, 48, 40, 0.72)) 0%,
+    color-mix(in srgb, var(--surface) 92%, rgba(10, 30, 25, 0.76)) 100%
   );
   border: 1px solid var(--accent-glow);
   box-shadow:
-    0 12px 36px -4px rgba(0, 0, 0, 0.5),
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.15);
+    0 10px 28px -4px rgba(0, 0, 0, 0.35),
+    inset 0 1px 1px rgba(255, 255, 255, 0.14);
   color: white;
-  border-radius: var(--radius);
+  border-radius: 1rem;
 }
 
 .p-card.highlighted,
 .p-card.total-card {
   --p-card-background: linear-gradient(
     135deg,
-    rgba(16, 48, 40, 0.88) 0%,
-    rgba(10, 30, 25, 0.94) 100%
+    color-mix(in srgb, var(--accent) 22%, rgba(16, 48, 40, 0.72)) 0%,
+    color-mix(in srgb, var(--surface) 92%, rgba(10, 30, 25, 0.76)) 100%
   );
   --p-card-color: #ffffff;
-  --p-card-border-radius: var(--radius);
+  --p-card-border-radius: 1rem;
   --p-card-shadow:
-    0 12px 36px -4px rgba(0, 0, 0, 0.5),
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.15);
-  background: linear-gradient(
-    135deg,
-    rgba(16, 48, 40, 0.88) 0%,
-    rgba(10, 30, 25, 0.94) 100%
-  );
+    0 10px 28px -4px rgba(0, 0, 0, 0.35),
+    inset 0 1px 1px rgba(255, 255, 255, 0.14);
+  background: var(--p-card-background);
   border: 1px solid var(--accent-glow);
-  box-shadow:
-    0 12px 36px -4px rgba(0, 0, 0, 0.5),
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.15);
+  box-shadow: var(--p-card-shadow);
   color: #ffffff;
-  border-radius: var(--radius);
+  border-radius: 1rem;
   padding: 0;
   position: relative;
   overflow: hidden;

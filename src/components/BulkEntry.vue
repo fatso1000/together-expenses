@@ -59,14 +59,16 @@
           columns also works.
         </p>
 
-        <details class="grid gap-1.5">
-          <summary class="cursor-pointer text-sm font-medium text-text">
-            {{ t("categories.title") }}
-          </summary>
-          <p class="text-xs text-muted m-0 pt-1">
-            {{ categories.map((c) => categoryLabel(c)).join(", ") }}
-          </p>
-        </details>
+        <Accordion>
+          <AccordionPanel value="categories">
+            <AccordionHeader>{{ t("categories.title") }}</AccordionHeader>
+            <AccordionContent>
+              <p class="text-xs text-muted m-0 pt-1">
+                {{ categories.map((c) => categoryLabel(c)).join(", ") }}
+              </p>
+            </AccordionContent>
+          </AccordionPanel>
+        </Accordion>
 
         <Button type="button" severity="primary" fluid @click="preview">
           {{ t("bulk.previewExpenses") }}
@@ -136,6 +138,10 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed } from "vue";
 import { X, ClipboardList } from "lucide-vue-next";
+import Accordion from "primevue/accordion";
+import AccordionPanel from "primevue/accordionpanel";
+import AccordionHeader from "primevue/accordionheader";
+import AccordionContent from "primevue/accordioncontent";
 import Drawer from "primevue/drawer";
 import Button from "primevue/button";
 import Select from "primevue/select";

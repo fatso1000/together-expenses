@@ -1,8 +1,7 @@
 import {
-  isLocalDesktopApp,
-  getOllamaHost,
-  getOllamaModel,
-} from "@/lib/ollama";
+  generateAiText,
+  isAiConfigured,
+} from "@/lib/ai-provider";
 import { isSpendingRelatedQuery } from "@/lib/spending-knowledge";
 
 export type AiChatBudgetMode = "low" | "medium" | "high";
@@ -195,48 +194,35 @@ export async function queryLocalFinancialChat(params: {
     return createGenericOutOfScopeResponse();
   }
 
-  if (!isLocalDesktopApp()) {
-    throw new Error("AI features are disabled on the hosted web application. Run locally on desktop to use Gemma.");
+  if (!isAiConfigured()) {
+    throw new Error(
+      "AI provider is not configured. Open Settings → AI Settings to add a Gemini, Claude, or OpenAI key, or use local Ollama on desktop.",
+    );
   }
 
-  const host = getOllamaHost();
-  const model = getOllamaModel();
   const systemPrompt = getSystemPromptForMode(params.mode);
 
-  // Keep last 4 exchanges to protect local model context window
+  // Keep last 4 exchanges to protect context window
   const boundedHistory = params.history.slice(-4);
   const formattedHistory = boundedHistory
     .map((h) => `${h.role === "user" ? "User" : "Advisor"}: ${h.content}`)
     .join("\n\n");
 
-  const fullPrompt = `${systemPrompt}
-
-${params.financialContext}
+  const userPrompt = `${params.financialContext}
 
 ${formattedHistory ? `[RECENT CONVERSATION]\n${formattedHistory}\n\n` : ""}[CURRENT USER QUERY]
 User: ${params.userMessage}
 Advisor (JSON only):`;
 
-  const response = await fetch(`${host}/api/generate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+  const temperature = params.mode === "low" ? 0.1 : params.mode === "medium" ? 0.2 : 0.35;
+  const rawOutput = await generateAiText({
+    systemPrompt,
+    userPrompt,
+    temperature,
+    maxTokens: 512,
+    jsonMode: true,
     signal: params.signal,
-    body: JSON.stringify({
-      model,
-      prompt: fullPrompt,
-      stream: false,
-      format: "json",
-      options: {
-        temperature: params.mode === "low" ? 0.1 : params.mode === "medium" ? 0.2 : 0.35,
-        num_predict: 512,
-      },
-    }),
   });
 
-  if (!response.ok) {
-    throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
-  }
-
-  const jsonResult = (await response.json()) as { response?: string };
-  return parseAiChatStructuredResponse(jsonResult.response || "", params.mode);
+  return parseAiChatStructuredResponse(rawOutput, params.mode);
 }

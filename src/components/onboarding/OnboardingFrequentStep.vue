@@ -32,137 +32,149 @@
     </div>
 
     <!-- Inline Add / Edit Form -->
-    <div class="rounded-2xl border border-[var(--border)] bg-black/20 p-4 space-y-3.5">
-      <h3 class="text-sm font-bold text-text m-0">
-        {{ editingId ? t("frequent.editPayment") : t("onboarding.frequentAddTitle") }}
-      </h3>
+    <Card class="card-inner">
+      <template #content>
+        <div class="space-y-3.5">
+          <h3 class="text-sm font-bold text-text m-0">
+            {{ editingId ? t("frequent.editPayment") : t("onboarding.frequentAddTitle") }}
+          </h3>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>{{ t("frequent.nameLabel") }}</span>
-          <InputText
-            v-model="form.name"
-            placeholder="e.g. Electricity, Rent, Mobile Plan"
-            fluid
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>{{ t("expenses.amount") }} · NZD</span>
-          <InputText
-            v-model="form.amount"
-            inputmode="decimal"
-            placeholder="e.g. 135.00"
-            fluid
-          />
-        </label>
-      </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("frequent.nameLabel") }}</span>
+              <InputText
+                v-model="form.name"
+                placeholder="e.g. Electricity, Rent, Mobile Plan"
+                fluid
+              />
+            </label>
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("expenses.amount") }} · NZD</span>
+              <InputText
+                v-model="form.amount"
+                inputmode="decimal"
+                placeholder="e.g. 135.00"
+                fluid
+              />
+            </label>
+          </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <label for="onboarding-fp-frequency">{{ t("frequent.frequencyLabel") }}</label>
-          <Select
-            v-model="form.frequency"
-            inputId="onboarding-fp-frequency"
-            :options="frequencyOptions"
-            optionLabel="label"
-            optionValue="value"
-            fluid
-          />
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <label for="onboarding-fp-frequency">{{ t("frequent.frequencyLabel") }}</label>
+              <Select
+                v-model="form.frequency"
+                inputId="onboarding-fp-frequency"
+                :options="frequencyOptions"
+                optionLabel="label"
+                optionValue="value"
+                fluid
+              />
+            </div>
+            <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <label for="onboarding-fp-category">{{ t("frequent.categoryLabel") }}</label>
+              <Select
+                v-model="form.category"
+                inputId="onboarding-fp-category"
+                :options="categoryOptions"
+                optionLabel="label"
+                optionValue="value"
+                fluid
+              />
+            </div>
+            <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <label for="onboarding-fp-account">{{ t("frequent.accountLabel") }}</label>
+              <Select
+                v-model="form.accountId"
+                inputId="onboarding-fp-account"
+                :options="accountOptions"
+                optionLabel="label"
+                optionValue="value"
+                fluid
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <label for="onboarding-fp-due">{{ t("frequent.nextDueLabel") }}</label>
+              <DatePicker
+                v-model="selectedDueDate"
+                inputId="onboarding-fp-due"
+                dateFormat="yy-mm-dd"
+                showIcon
+                iconDisplay="input"
+                fluid
+              />
+            </div>
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("frequent.noteLabel") }}</span>
+              <InputText
+                v-model="form.note"
+                placeholder="e.g. Auto-debit on Mondays"
+                fluid
+              />
+            </label>
+          </div>
+
+          <Message v-if="formError" severity="error" :closable="false">
+            {{ formError }}
+          </Message>
+
+          <div class="flex flex-wrap items-center gap-2.5 pt-1">
+            <Button
+              type="button"
+              severity="secondary"
+              class="inline-flex items-center gap-1.5"
+              @click="addOrUpdatePayment"
+            >
+              <Plus v-if="!editingId" :size="15" />
+              <span>
+                {{
+                  editingId
+                    ? t("onboarding.frequentUpdateButton")
+                    : t("onboarding.frequentAddButton")
+                }}
+              </span>
+            </Button>
+            <Button
+              v-if="editingId"
+              type="button"
+              severity="secondary"
+              variant="text"
+              size="small"
+              @click="resetForm"
+            >
+              {{ t("common.cancel") }}
+            </Button>
+          </div>
         </div>
-        <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <label for="onboarding-fp-category">{{ t("frequent.categoryLabel") }}</label>
-          <Select
-            v-model="form.category"
-            inputId="onboarding-fp-category"
-            :options="categoryOptions"
-            optionLabel="label"
-            optionValue="value"
-            fluid
-          />
-        </div>
-        <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <label for="onboarding-fp-account">{{ t("frequent.accountLabel") }}</label>
-          <Select
-            v-model="form.accountId"
-            inputId="onboarding-fp-account"
-            :options="accountOptions"
-            optionLabel="label"
-            optionValue="value"
-            fluid
-          />
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <label for="onboarding-fp-due">{{ t("frequent.nextDueLabel") }}</label>
-          <DatePicker
-            v-model="selectedDueDate"
-            inputId="onboarding-fp-due"
-            dateFormat="yy-mm-dd"
-            showIcon
-            iconDisplay="input"
-            fluid
-          />
-        </div>
-        <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-          <span>{{ t("frequent.noteLabel") }}</span>
-          <InputText
-            v-model="form.note"
-            placeholder="e.g. Auto-debit on Mondays"
-            fluid
-          />
-        </label>
-      </div>
-
-      <Message v-if="formError" severity="error" :closable="false">
-        {{ formError }}
-      </Message>
-
-      <div class="flex flex-wrap items-center gap-2.5 pt-1">
-        <Button
-          type="button"
-          severity="secondary"
-          class="inline-flex items-center gap-1.5"
-          @click="addOrUpdatePayment"
-        >
-          <Plus v-if="!editingId" :size="15" />
-          <span>
-            {{
-              editingId
-                ? t("onboarding.frequentUpdateButton")
-                : t("onboarding.frequentAddButton")
-            }}
-          </span>
-        </Button>
-        <Button
-          v-if="editingId"
-          type="button"
-          severity="secondary"
-          variant="text"
-          size="small"
-          @click="resetForm"
-        >
-          {{ t("common.cancel") }}
-        </Button>
-      </div>
-    </div>
+      </template>
+    </Card>
 
     <!-- Live Commitment Summary + Staged Payments List -->
     <div v-if="setup.frequentPayments.value.length" class="space-y-3">
       <div class="grid grid-cols-2 gap-2.5">
-        <article class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-3 grid gap-0.5">
-          <span class="text-xs text-muted">{{ t("frequent.weeklyCommitment") }}</span>
-          <strong class="text-lg font-bold tabular-nums text-text">
-            {{ store.displayMoney(setup.frequentWeeklyCommitmentCents.value) }}
-          </strong>
-        </article>
-        <article class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-3 grid gap-0.5">
-          <span class="text-xs text-muted">{{ t("frequent.monthlyCommitment") }}</span>
-          <strong class="text-lg font-bold tabular-nums text-text">
-            {{ store.displayMoney(setup.frequentMonthlyCommitmentCents.value) }}
-          </strong>
-        </article>
+        <Card class="card-inner">
+          <template #content>
+            <div class="grid gap-0.5">
+              <span class="text-xs text-muted">{{ t("frequent.weeklyCommitment") }}</span>
+              <strong class="text-lg font-bold tabular-nums text-text">
+                {{ store.displayMoney(setup.frequentWeeklyCommitmentCents.value) }}
+              </strong>
+            </div>
+          </template>
+        </Card>
+        <Card class="card-inner">
+          <template #content>
+            <div class="grid gap-0.5">
+              <span class="text-xs text-muted">{{ t("frequent.monthlyCommitment") }}</span>
+              <strong class="text-lg font-bold tabular-nums text-text">
+                {{ store.displayMoney(setup.frequentMonthlyCommitmentCents.value) }}
+              </strong>
+            </div>
+          </template>
+        </Card>
       </div>
 
       <p class="text-xs font-semibold uppercase tracking-wider text-muted m-0">
@@ -170,51 +182,55 @@
       </p>
 
       <div class="grid gap-2">
-        <article
+        <Card
           v-for="payment in setup.frequentPayments.value"
           :key="payment.id"
-          class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[var(--surface-card)] border border-[var(--border)]"
+          class="card-inner"
         >
-          <div class="flex items-center gap-3 min-w-0">
-            <CategoryIcon :category="payment.category" />
-            <div class="min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <strong class="text-sm font-bold text-text truncate">
-                  {{ payment.name }}
-                </strong>
-                <Tag :value="frequencyText(payment.frequency)" severity="secondary" />
+          <template #content>
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <CategoryIcon :category="payment.category" />
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <strong class="text-sm font-bold text-text truncate">
+                      {{ payment.name }}
+                    </strong>
+                    <Tag :value="frequencyText(payment.frequency)" severity="secondary" />
+                  </div>
+                  <span class="text-xs text-muted tabular-nums">
+                    {{ store.displayMoney(payment.amount) }} (~{{ store.displayMoney(frequencyToWeekly(payment.amount, payment.frequency)) }}/wk)
+                  </span>
+                </div>
               </div>
-              <span class="text-xs text-muted tabular-nums">
-                {{ store.displayMoney(payment.amount) }} (~{{ store.displayMoney(frequencyToWeekly(payment.amount, payment.frequency)) }}/wk)
-              </span>
-            </div>
-          </div>
 
-          <div class="flex items-center gap-1 shrink-0">
-            <Button
-              type="button"
-              variant="text"
-              severity="secondary"
-              rounded
-              size="small"
-              aria-label="Edit payment"
-              @click="editPayment(payment)"
-            >
-              <Pencil :size="15" />
-            </Button>
-            <Button
-              type="button"
-              variant="text"
-              severity="danger"
-              rounded
-              size="small"
-              aria-label="Remove payment"
-              @click="setup.removeFrequentPayment(payment.id)"
-            >
-              <Trash2 :size="15" />
-            </Button>
-          </div>
-        </article>
+              <div class="flex items-center gap-1 shrink-0">
+                <Button
+                  type="button"
+                  variant="text"
+                  severity="secondary"
+                  rounded
+                  size="small"
+                  aria-label="Edit payment"
+                  @click="editPayment(payment)"
+                >
+                  <Pencil :size="15" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="text"
+                  severity="danger"
+                  rounded
+                  size="small"
+                  aria-label="Remove payment"
+                  @click="setup.removeFrequentPayment(payment.id)"
+                >
+                  <Trash2 :size="15" />
+                </Button>
+              </div>
+            </div>
+          </template>
+        </Card>
       </div>
     </div>
     <p v-else class="text-xs text-muted m-0">
@@ -227,6 +243,7 @@
 import { computed, reactive, shallowRef } from "vue";
 import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import Button from "primevue/button";
+import Card from "primevue/card";
 import DatePicker from "primevue/datepicker";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";

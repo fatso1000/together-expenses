@@ -1,7 +1,7 @@
 <template>
-  <div>
+  <div class="space-y-2">
     <div
-      class="h-48 flex items-stretch gap-3 sm:gap-4 px-1 pt-1.5 border-b border-[var(--border)] bg-[repeating-linear-gradient(to_top,transparent_0,transparent_44px,var(--border)_44px,var(--border)_45px)]"
+      class="relative h-52 w-full max-w-full min-w-0 overflow-hidden"
       role="img"
       :aria-label="
         weeks
@@ -9,36 +9,19 @@
           .join('; ')
       "
     >
-      <div
-        v-for="(week, idx) in weeks"
-        :key="week.label"
-        class="flex flex-col flex-1 text-center min-w-0"
-      >
-        <span class="text-[10px] sm:text-xs text-muted h-6 truncate">
-          {{ store.displayMoney(week.amount) }}
-        </span>
-        <div class="flex-1 flex items-end justify-center">
-          <div
-            class="w-[65%] min-w-3 rounded-t-md transition-[height] duration-200"
-            :class="idx % 2 === 1 ? 'bg-[var(--green)]' : 'bg-accent'"
-            :style="{
-              height: `${Math.max(week.amount ? 3 : 0, (week.amount / maximum) * 100)}%`,
-            }"
-          />
-        </div>
-        <span class="text-[11px] sm:text-xs text-muted mt-2">
-          {{ week.label }}
-        </span>
-      </div>
+      <Bar :data="chartData" :options="chartOptions" class="block max-w-full!" />
     </div>
-    <p class="text-center text-xs text-muted mt-2 m-0">Day of month · {{ currency }}</p>
+    <p class="text-center text-xs text-muted m-0">Day of month · {{ currency }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
-import { useExpenses } from "@/stores/expenses";
 import { computed } from "vue";
+import { Bar } from "vue-chartjs";
+import type { ChartData, ChartOptions } from "chart.js";
+import { useExpenses } from "@/stores/expenses";
 import { total } from "@/lib/finance";
+import { CHART_PALETTE, baseTooltipOptions, centsToDollars } from "@/lib/charts";
 import type { Expense } from "@/lib/types";
 
 const store = useExpenses();
@@ -67,7 +50,46 @@ const weeks = computed(() =>
     .filter((week) => week.valid),
 );
 
-const maximum = computed(() =>
-  Math.max(1, ...weeks.value.map((week) => week.amount)),
-);
+const chartData = computed<ChartData<"bar">>(() => ({
+  labels: weeks.value.map((w) => w.label),
+  datasets: [
+    {
+      label: "Weekly Spending",
+      data: weeks.value.map((w) => centsToDollars(w.amount)),
+      backgroundColor: weeks.value.map((_w, idx) =>
+        idx % 2 === 1 ? CHART_PALETTE.green : CHART_PALETTE.accent,
+      ),
+      borderRadius: 8,
+      maxBarThickness: 44,
+    },
+  ],
+}));
+
+const chartOptions = computed<ChartOptions<"bar">>(() => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  plugins: {
+    legend: { display: false },
+    tooltip: baseTooltipOptions((cents) => store.displayMoney(cents)),
+  },
+  scales: {
+    x: {
+      grid: { display: false },
+      ticks: { color: CHART_PALETTE.muted, font: { size: 11 } },
+      border: { color: CHART_PALETTE.grid },
+    },
+    y: {
+      beginAtZero: true,
+      grid: { color: CHART_PALETTE.grid },
+      ticks: {
+        color: CHART_PALETTE.muted,
+        font: { size: 11 },
+        callback(value) {
+          return `$${Number(value).toLocaleString()}`;
+        },
+      },
+      border: { display: false },
+    },
+  },
+}));
 </script>

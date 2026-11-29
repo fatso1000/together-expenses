@@ -26,139 +26,118 @@
   </div>
   <BulkEntry v-if="bulk" @close="bulk = false" />
 
-  <section class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 md:p-6 shadow-sm grid gap-3.5">
-    <!-- iOS Segmented Period Selector -->
-    <div
-      class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/30 border border-[var(--border)]"
-      role="group"
-      aria-label="Filter spending period"
-    >
-      <Button
-        type="button"
-        size="small"
-        class="inline-flex items-center justify-center gap-1.5 text-xs! sm:text-sm!"
-        :aria-pressed="period === 'week'"
-        :severity="period === 'week' ? 'primary' : 'secondary'"
-        :variant="period === 'week' ? undefined : 'text'"
-        @click="period = 'week'"
-      >
-        <Calendar :size="14" class="hidden sm:inline" />
-        <span class="truncate">{{ t("expenses.thisWeek") }}</span>
-      </Button>
-      <Button
-        type="button"
-        size="small"
-        class="inline-flex items-center justify-center gap-1.5 text-xs! sm:text-sm!"
-        :aria-pressed="period === 'month'"
-        :severity="period === 'month' ? 'primary' : 'secondary'"
-        :variant="period === 'month' ? undefined : 'text'"
-        @click="period = 'month'"
-      >
-        <span class="truncate">{{ t("expenses.thisMonth") }}</span>
-      </Button>
-      <Button
-        type="button"
-        size="small"
-        class="inline-flex items-center justify-center gap-1.5 text-xs! sm:text-sm!"
-        :aria-pressed="period === 'all'"
-        :severity="period === 'all' ? 'primary' : 'secondary'"
-        :variant="period === 'all' ? undefined : 'text'"
-        @click="period = 'all'"
-      >
-        <span class="truncate">{{ t("expenses.allExpenses") }}</span>
-      </Button>
-    </div>
-
-    <!-- Active Period Information Banner -->
-    <div
-      v-if="period === 'week'"
-      class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--success-bg)] border border-[var(--success-border)] text-xs text-text"
-    >
-      <span>
-        <strong>{{ t("expenses.thisWeek") }}:</strong> {{ store.weekStart }} to {{ store.weekEnd }} ({{ store.weekWeekdayRange }})
-      </span>
-      <span class="font-bold">
-        {{ filtered.length }} {{ t("nav.expenses").toLowerCase() }} · {{ store.displayMoney(total(filtered)) }}
-      </span>
-    </div>
-
-    <!-- Compact Mobile-First Filter Bar -->
-    <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
-      <IconField class="col-span-2 sm:flex-[2] min-w-[200px]">
-        <InputIcon>
-          <Search :size="16" />
-        </InputIcon>
-        <InputText
-          v-model="search"
-          type="search"
-          :placeholder="t('expenses.searchPlaceholder')"
-          :aria-label="t('common.search')"
-          fluid
-        />
-      </IconField>
-
-      <div class="min-w-0 sm:flex-1 sm:min-w-[140px]">
-        <Select
-          v-model="category"
-          :options="categoryOptions"
+  <Card>
+    <template #content>
+      <div class="grid gap-3.5">
+        <!-- Segmented Period Selector -->
+        <SelectButton
+          v-model="period"
+          :options="periodOptions"
           optionLabel="label"
           optionValue="value"
-          :aria-label="t('expenses.category')"
-          fluid
-        />
-      </div>
-
-      <div class="min-w-0 sm:flex-1 sm:min-w-[140px]">
-        <Select
-          v-model="account"
-          :options="accountOptions"
-          optionLabel="label"
-          optionValue="value"
-          aria-label="Filter by account"
-          fluid
-        />
-      </div>
-
-      <div class="col-span-2 sm:flex-1 sm:min-w-[150px]">
-        <Select
-          v-model="sortBy"
-          :options="sortOptions"
-          optionLabel="label"
-          optionValue="value"
-          :aria-label="t('expenses.sortBy')"
+          :allowEmpty="false"
+          aria-label="Filter spending period"
           fluid
         >
-          <template #value="slotProps">
-            <div class="flex items-center gap-1.5">
-              <ArrowUpDown :size="14" class="text-muted shrink-0" />
-              <span class="truncate">{{ sortOptions.find((o) => o.value === slotProps.value)?.label }}</span>
-            </div>
+          <template #option="slotProps">
+            <span class="inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm truncate">
+              <Calendar v-if="slotProps.option.value === 'week'" :size="14" class="hidden sm:inline shrink-0" />
+              <span class="truncate">{{ slotProps.option.label }}</span>
+            </span>
           </template>
-        </Select>
+        </SelectButton>
+
+        <!-- Active Period Information Banner -->
+        <Message v-if="period === 'week'" severity="success" :closable="false">
+          <div class="flex flex-wrap items-center justify-between gap-2 w-full text-xs text-text">
+            <span>
+              <strong>{{ t("expenses.thisWeek") }}:</strong> {{ store.weekStart }} to {{ store.weekEnd }} ({{ store.weekWeekdayRange }})
+            </span>
+            <span class="font-bold">
+              {{ filtered.length }} {{ t("nav.expenses").toLowerCase() }} · {{ store.displayMoney(total(filtered)) }}
+            </span>
+          </div>
+        </Message>
+
+        <!-- Compact Mobile-First Filter Bar -->
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+          <IconField class="col-span-2 sm:flex-[2] min-w-[200px]">
+            <InputIcon>
+              <Search :size="16" />
+            </InputIcon>
+            <InputText
+              v-model="search"
+              type="search"
+              :placeholder="t('expenses.searchPlaceholder')"
+              :aria-label="t('common.search')"
+              fluid
+            />
+          </IconField>
+
+          <div class="min-w-0 sm:flex-1 sm:min-w-[140px]">
+            <Select
+              v-model="category"
+              :options="categoryOptions"
+              optionLabel="label"
+              optionValue="value"
+              :aria-label="t('expenses.category')"
+              fluid
+            />
+          </div>
+
+          <div class="min-w-0 sm:flex-1 sm:min-w-[140px]">
+            <Select
+              v-model="account"
+              :options="accountOptions"
+              optionLabel="label"
+              optionValue="value"
+              aria-label="Filter by account"
+              fluid
+            />
+          </div>
+
+          <div class="col-span-2 sm:flex-1 sm:min-w-[150px]">
+            <Select
+              v-model="sortBy"
+              :options="sortOptions"
+              optionLabel="label"
+              optionValue="value"
+              :aria-label="t('expenses.sortBy')"
+              fluid
+            >
+              <template #value="slotProps">
+                <div class="flex items-center gap-1.5">
+                  <ArrowUpDown :size="14" class="text-muted shrink-0" />
+                  <span class="truncate">{{ sortOptions.find((o) => o.value === slotProps.value)?.label }}</span>
+                </div>
+              </template>
+            </Select>
+          </div>
+
+          <Button
+            v-if="hasActiveFilters"
+            type="button"
+            variant="text"
+            severity="secondary"
+            size="small"
+            class="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5"
+            @click="resetFilters"
+          >
+            <RotateCcw :size="14" />
+            <span>{{ t("expenses.resetFilters") }}</span>
+          </Button>
+        </div>
+
+        <!-- Summary Bar -->
+        <div class="flex items-center justify-between text-sm pt-2 pb-3 border-b border-[var(--border)] text-muted">
+          <span>{{ filtered.length }} {{ t("nav.expenses").toLowerCase() }}</span>
+          <strong class="text-text">{{ store.displayMoney(total(filtered)) }}</strong>
+        </div>
+
+        <ExpenseList :expenses="filtered" />
       </div>
-
-      <Button
-        v-if="hasActiveFilters"
-        type="button"
-        variant="text"
-        severity="secondary"
-        size="small"
-        class="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5"
-        @click="resetFilters"
-      >
-        <RotateCcw :size="14" />
-        <span>{{ t("expenses.resetFilters") }}</span>
-      </Button>
-    </div>
-
-    <!-- Summary Bar -->
-    <div class="flex items-center justify-between text-sm pt-2 pb-3 border-b border-[var(--border)] text-muted">
-      <span>{{ filtered.length }} {{ t("nav.expenses").toLowerCase() }}</span>
-      <strong class="text-text">{{ store.displayMoney(total(filtered)) }}</strong>
-    </div>
-
-    <ExpenseList :expenses="filtered" />
-  </section>
+    </template>
+  </Card>
 </template>
 
 <script setup lang="ts">
@@ -172,10 +151,13 @@ import {
   RotateCcw,
 } from "lucide-vue-next";
 import Button from "primevue/button";
+import Card from "primevue/card";
 import InputText from "primevue/inputtext";
 import IconField from "primevue/iconfield";
 import InputIcon from "primevue/inputicon";
+import Message from "primevue/message";
 import Select from "primevue/select";
+import SelectButton from "primevue/selectbutton";
 import BulkEntry from "@/components/BulkEntry.vue";
 import ExpenseList from "@/components/ExpenseList.vue";
 import { useExpenses } from "@/stores/expenses";
@@ -191,6 +173,12 @@ const period = shallowRef<"week" | "month" | "all">("month");
 const sortBy = shallowRef<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">(
   "date-desc",
 );
+
+const periodOptions = computed(() => [
+  { value: "week" as const, label: t("expenses.thisWeek") },
+  { value: "month" as const, label: t("expenses.thisMonth") },
+  { value: "all" as const, label: t("expenses.allExpenses") },
+]);
 
 const categoryOptions = computed(() => [
   { value: "", label: t("expenses.allCategories") },

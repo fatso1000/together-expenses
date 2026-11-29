@@ -52,47 +52,22 @@
         <!-- LEFT COLUMN: Form controls -->
         <div class="flex flex-col gap-4 min-w-0 w-full">
           <!-- Mode Tabs -->
-          <div
-            class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--input-bg)] border border-[var(--border)]"
+          <SelectButton
+            v-model="mode"
+            :options="entryModeOptions"
+            optionLabel="label"
+            optionValue="value"
+            :allowEmpty="false"
             aria-label="Entry method"
+            fluid
           >
-            <Button
-              type="button"
-              size="small"
-              :severity="mode === 'quick' ? 'primary' : 'secondary'"
-              :variant="mode === 'quick' ? undefined : 'text'"
-              :aria-pressed="mode === 'quick'"
-              class="inline-flex items-center justify-center gap-1.5"
-              @click="mode = 'quick'"
-            >
-              <Zap :size="17" />
-              <span>{{ t("dashboard.quickAmount") }}</span>
-            </Button>
-            <Button
-              type="button"
-              size="small"
-              :severity="mode === 'items' ? 'primary' : 'secondary'"
-              :variant="mode === 'items' ? undefined : 'text'"
-              :aria-pressed="mode === 'items'"
-              class="inline-flex items-center justify-center gap-1.5"
-              @click="mode = 'items'"
-            >
-              <ListPlus :size="17" />
-              <span>{{ t("dashboard.addItems") }}</span>
-            </Button>
-            <Button
-              type="button"
-              size="small"
-              :severity="mode === 'receipt' ? 'primary' : 'secondary'"
-              :variant="mode === 'receipt' ? undefined : 'text'"
-              :aria-pressed="mode === 'receipt'"
-              class="inline-flex items-center justify-center gap-1.5"
-              @click="mode = 'receipt'"
-            >
-              <ScanLine :size="17" />
-              <span>{{ t("dashboard.scanReceipt") }}</span>
-            </Button>
-          </div>
+            <template #option="slotProps">
+              <span class="inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm">
+                <component :is="slotProps.option.icon" :size="16" class="shrink-0" />
+                <span class="truncate">{{ slotProps.option.label }}</span>
+              </span>
+            </template>
+          </SelectButton>
 
           <!-- Mobile Quick Receipt Preview Dock -->
           <section
@@ -220,24 +195,18 @@
               />
             </label>
 
-            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-              <span>{{ t("expenses.merchant") }}</span>
-              <InputText
+            <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <label for="expense-merchant">{{ t("expenses.merchant") }}</label>
+              <AutoComplete
                 v-model="form.merchant"
-                list="saved-shops"
-                maxlength="100"
+                inputId="expense-merchant"
+                :suggestions="shopSuggestions"
                 :placeholder="t('shops.placeholder')"
-                required
+                :inputProps="{ maxlength: 100, required: true }"
                 fluid
+                @complete="searchShops"
               />
-            </label>
-            <datalist id="saved-shops">
-              <option
-                v-for="shop in store.shops"
-                :key="shop.id"
-                :value="shop.name"
-              />
-            </datalist>
+            </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="flex flex-col gap-1.5 text-xs font-medium text-muted">
@@ -449,19 +418,21 @@
               </div>
             </div>
 
-            <details class="grid gap-2">
-              <summary class="cursor-pointer text-sm font-medium text-text py-1">
-                {{ t("expenses.notes") }}
-              </summary>
-              <Textarea
-                v-model="form.note"
-                maxlength="500"
-                rows="2"
-                :aria-label="t('expenses.notes')"
-                fluid
-                class="mt-2"
-              />
-            </details>
+            <Accordion>
+              <AccordionPanel value="notes">
+                <AccordionHeader>{{ t("expenses.notes") }}</AccordionHeader>
+                <AccordionContent>
+                  <Textarea
+                    v-model="form.note"
+                    maxlength="500"
+                    rows="2"
+                    :aria-label="t('expenses.notes')"
+                    fluid
+                    class="mt-1"
+                  />
+                </AccordionContent>
+              </AccordionPanel>
+            </Accordion>
 
             <Message v-if="error" severity="error" :closable="false">
               {{ error }}
@@ -470,132 +441,134 @@
         </div>
 
         <!-- RIGHT COLUMN: Receipt Photo & Transcript Stage (Desktop / Wide Screen) -->
-        <aside class="hidden lg:flex flex-col sticky top-0 max-h-[calc(94dvh-120px)] w-full bg-[var(--surface-card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
-          <!-- When Receipt or Photo Exists -->
-          <div v-if="receipt || receiptImage" class="flex flex-col h-full min-h-[500px]">
-            <div class="flex items-center justify-between px-3.5 py-2.5 bg-[var(--surface-card-hover)] border-b border-[var(--border)]">
-              <div class="flex items-center gap-2">
-                <Button
-                  v-if="receiptImage"
-                  type="button"
-                  size="small"
-                  :severity="previewTab === 'image' ? 'primary' : 'secondary'"
-                  :variant="previewTab === 'image' ? undefined : 'text'"
-                  class="inline-flex items-center gap-1.5"
-                  @click="previewTab = 'image'"
-                >
-                  <ImageIcon :size="15" />
-                  <span>{{ t("expenses.photoTab") }}</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="small"
-                  :severity="previewTab === 'transcript' ? 'primary' : 'secondary'"
-                  :variant="previewTab === 'transcript' ? undefined : 'text'"
-                  class="inline-flex items-center gap-1.5"
-                  @click="previewTab = 'transcript'"
-                >
-                  <FileText :size="15" />
-                  <span>{{ t("expenses.transcriptTab") }}</span>
-                </Button>
+        <Card class="card-flush hidden lg:flex flex-col sticky top-0 max-h-[calc(94dvh-120px)] w-full overflow-hidden">
+          <template #content>
+            <!-- When Receipt or Photo Exists -->
+            <div v-if="receipt || receiptImage" class="flex flex-col h-full min-h-[500px]">
+              <div class="flex items-center justify-between px-3.5 py-2.5 bg-[var(--surface-card-hover)] border-b border-[var(--border)]">
+                <div class="flex items-center gap-2">
+                  <Button
+                    v-if="receiptImage"
+                    type="button"
+                    size="small"
+                    :severity="previewTab === 'image' ? 'primary' : 'secondary'"
+                    :variant="previewTab === 'image' ? undefined : 'text'"
+                    class="inline-flex items-center gap-1.5"
+                    @click="previewTab = 'image'"
+                  >
+                    <ImageIcon :size="15" />
+                    <span>{{ t("expenses.photoTab") }}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="small"
+                    :severity="previewTab === 'transcript' ? 'primary' : 'secondary'"
+                    :variant="previewTab === 'transcript' ? undefined : 'text'"
+                    class="inline-flex items-center gap-1.5"
+                    @click="previewTab = 'transcript'"
+                  >
+                    <FileText :size="15" />
+                    <span>{{ t("expenses.transcriptTab") }}</span>
+                  </Button>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  <Button
+                    v-if="previewTab === 'image'"
+                    type="button"
+                    size="small"
+                    severity="secondary"
+                    variant="outlined"
+                    :title="isZoomed ? t('expenses.zoomOut') : t('expenses.zoomIn')"
+                    class="inline-flex items-center gap-1"
+                    @click="isZoomed = !isZoomed"
+                  >
+                    <component :is="isZoomed ? ZoomOut : ZoomIn" :size="14" />
+                    <span>{{ isZoomed ? t("expenses.zoomOut") : t("expenses.zoomIn") }}</span>
+                  </Button>
+                  <Button
+                    v-if="previewTab === 'transcript'"
+                    type="button"
+                    size="small"
+                    severity="secondary"
+                    variant="outlined"
+                    title="Copy transcript text to clipboard"
+                    class="inline-flex items-center gap-1"
+                    @click="copyTranscript"
+                  >
+                    <component :is="copySuccess ? Check : Copy" :size="14" />
+                    <span>{{ copySuccess ? t("expenses.copied") : t("expenses.copy") }}</span>
+                  </Button>
+                </div>
               </div>
 
-              <div class="flex items-center gap-1.5">
-                <Button
-                  v-if="previewTab === 'image'"
-                  type="button"
-                  size="small"
-                  severity="secondary"
-                  variant="outlined"
-                  :title="isZoomed ? t('expenses.zoomOut') : t('expenses.zoomIn')"
-                  class="inline-flex items-center gap-1"
-                  @click="isZoomed = !isZoomed"
-                >
-                  <component :is="isZoomed ? ZoomOut : ZoomIn" :size="14" />
-                  <span>{{ isZoomed ? t("expenses.zoomOut") : t("expenses.zoomIn") }}</span>
-                </Button>
-                <Button
-                  v-if="previewTab === 'transcript'"
-                  type="button"
-                  size="small"
-                  severity="secondary"
-                  variant="outlined"
-                  title="Copy transcript text to clipboard"
-                  class="inline-flex items-center gap-1"
-                  @click="copyTranscript"
-                >
-                  <component :is="copySuccess ? Check : Copy" :size="14" />
-                  <span>{{ copySuccess ? t("expenses.copied") : t("expenses.copy") }}</span>
-                </Button>
+              <!-- Photo Viewer -->
+              <div
+                v-if="previewTab === 'image' && receiptImage"
+                class="flex-1 overflow-auto p-4 flex flex-col relative bg-[var(--surface-card)] min-h-[440px]"
+                :class="isZoomed ? 'cursor-zoom-out items-start justify-start' : 'cursor-zoom-in items-center justify-center'"
+                title="Click photo to zoom in or out"
+                @click="isZoomed = !isZoomed"
+              >
+                <img
+                  :src="receiptImage"
+                  alt="Scanned receipt photo preview"
+                  class="block rounded-lg shadow-sm transition-transform"
+                  :class="
+                    isZoomed
+                      ? 'w-[220%] max-w-none max-h-none cursor-zoom-out'
+                      : 'max-w-full max-h-[calc(94dvh-220px)] object-contain'
+                  "
+                />
+                <span class="absolute bottom-3 right-3 bg-black/70 text-white text-[11px] px-2 py-1 rounded pointer-events-none">
+                  {{ isZoomed ? t("expenses.clickZoomOut") : t("expenses.clickZoomIn") }}
+                </span>
+              </div>
+
+              <!-- Transcript Viewer -->
+              <div
+                v-else-if="previewTab === 'transcript'"
+                class="flex-1 overflow-y-auto p-4 bg-[var(--surface)] cursor-copy"
+                title="Click to copy transcript"
+                @click="copyTranscript"
+              >
+                <pre class="m-0 font-mono text-xs leading-relaxed whitespace-pre-wrap">{{
+                  receipt?.text || "No transcript available."
+                }}</pre>
               </div>
             </div>
 
-            <!-- Photo Viewer -->
+            <!-- When in Receipt Scan Mode on Desktop -->
+            <div v-else-if="mode === 'receipt'" class="p-5 h-full overflow-y-auto">
+              <ReceiptReader @result="applyReceipt" />
+            </div>
+
+            <!-- Empty Preview Prompt on Desktop -->
             <div
-              v-if="previewTab === 'image' && receiptImage"
-              class="flex-1 overflow-auto p-4 flex flex-col relative bg-[var(--surface-card)] min-h-[440px]"
-              :class="isZoomed ? 'cursor-zoom-out items-start justify-start' : 'cursor-zoom-in items-center justify-center'"
-              title="Click photo to zoom in or out"
-              @click="isZoomed = !isZoomed"
+              v-else
+              class="flex flex-col items-center justify-center text-center p-10 gap-3.5 h-full min-h-[440px]"
             >
-              <img
-                :src="receiptImage"
-                alt="Scanned receipt photo preview"
-                class="block rounded-lg shadow-sm transition-transform"
-                :class="
-                  isZoomed
-                    ? 'w-[220%] max-w-none max-h-none cursor-zoom-out'
-                    : 'max-w-full max-h-[calc(94dvh-220px)] object-contain'
-                "
-              />
-              <span class="absolute bottom-3 right-3 bg-black/70 text-white text-[11px] px-2 py-1 rounded pointer-events-none">
-                {{ isZoomed ? t("expenses.clickZoomOut") : t("expenses.clickZoomIn") }}
-              </span>
+              <div class="w-18 h-18 rounded-2xl bg-[var(--success-bg)] text-accent flex items-center justify-center">
+                <ScanLine :size="38" />
+              </div>
+              <h3 class="text-lg font-bold m-0 text-text">
+                {{ t("expenses.receiptStagePrompt") }}
+              </h3>
+              <p class="text-xs text-muted m-0 max-w-xs leading-relaxed">
+                {{ t("expenses.receiptStageDesc") }}
+              </p>
+              <Button
+                type="button"
+                severity="secondary"
+                class="inline-flex items-center gap-2 mt-1"
+                @click="mode = 'receipt'"
+              >
+                <ScanLine :size="16" />
+                <span>{{ t("expenses.scanReceiptNow") }}</span>
+              </Button>
             </div>
-
-            <!-- Transcript Viewer -->
-            <div
-              v-else-if="previewTab === 'transcript'"
-              class="flex-1 overflow-y-auto p-4 bg-[var(--surface)] cursor-copy"
-              title="Click to copy transcript"
-              @click="copyTranscript"
-            >
-              <pre class="m-0 font-mono text-xs leading-relaxed whitespace-pre-wrap">{{
-                receipt?.text || "No transcript available."
-              }}</pre>
-            </div>
-          </div>
-
-          <!-- When in Receipt Scan Mode on Desktop -->
-          <div v-else-if="mode === 'receipt'" class="p-5 h-full overflow-y-auto">
-            <ReceiptReader @result="applyReceipt" />
-          </div>
-
-          <!-- Empty Preview Prompt on Desktop -->
-          <div
-            v-else
-            class="flex flex-col items-center justify-center text-center p-10 gap-3.5 h-full min-h-[440px]"
-          >
-            <div class="w-18 h-18 rounded-2xl bg-[var(--success-bg)] text-accent flex items-center justify-center">
-              <ScanLine :size="38" />
-            </div>
-            <h3 class="text-lg font-bold m-0 text-text">
-              {{ t("expenses.receiptStagePrompt") }}
-            </h3>
-            <p class="text-xs text-muted m-0 max-w-xs leading-relaxed">
-              {{ t("expenses.receiptStageDesc") }}
-            </p>
-            <Button
-              type="button"
-              severity="secondary"
-              class="inline-flex items-center gap-2 mt-1"
-              @click="mode = 'receipt'"
-            >
-              <ScanLine :size="16" />
-              <span>{{ t("expenses.scanReceiptNow") }}</span>
-            </Button>
-          </div>
-        </aside>
+          </template>
+        </Card>
       </div>
     </div>
 
@@ -686,12 +659,19 @@ import CategoryIcon from "@/components/CategoryIcon.vue";
 import ItemEditor from "@/components/ItemEditor.vue";
 import ReceiptReader from "@/components/ReceiptReader.vue";
 import CategoryManager from "@/components/CategoryManager.vue";
+import Accordion from "primevue/accordion";
+import AccordionPanel from "primevue/accordionpanel";
+import AccordionHeader from "primevue/accordionheader";
+import AccordionContent from "primevue/accordioncontent";
+import AutoComplete, { type AutoCompleteCompleteEvent } from "primevue/autocomplete";
+import Card from "primevue/card";
 import InputText from "primevue/inputtext";
 import Textarea from "primevue/textarea";
 import Button from "primevue/button";
 import Drawer from "primevue/drawer";
 import DatePicker from "primevue/datepicker";
 import Select from "primevue/select";
+import SelectButton from "primevue/selectbutton";
 import Checkbox from "primevue/checkbox";
 import Message from "primevue/message";
 
@@ -704,6 +684,20 @@ const drawerIsOpen = ref(true);
 const mode = shallowRef<"quick" | "items" | "receipt">(
   source?.items?.length ? "items" : props.expense ? "quick" : store.entryMode,
 );
+
+const entryModeOptions = computed(() => [
+  { value: "quick" as const, label: t("dashboard.quickAmount"), icon: Zap },
+  { value: "items" as const, label: t("dashboard.addItems"), icon: ListPlus },
+  { value: "receipt" as const, label: t("dashboard.scanReceipt"), icon: ScanLine },
+]);
+
+const shopSuggestions = ref<string[]>([]);
+function searchShops(event: AutoCompleteCompleteEvent) {
+  const query = event.query.trim().toLowerCase();
+  shopSuggestions.value = store.shops
+    .map((shop) => shop.name)
+    .filter((name) => !query || name.toLowerCase().includes(query));
+}
 
 const form = reactive({
   amount: source ? (source.amount / 100).toFixed(2) : "",
