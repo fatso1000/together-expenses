@@ -2,6 +2,9 @@ node_modules/
 dist/
 .env.local
 .env.*.local
+service-account.json
+*firebase-adminsdk*.json
+functions/lib/
 .firebase/
 *-debug.log
 .DS_Store

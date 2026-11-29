@@ -1,10 +1,5 @@
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { defineSecret } from "firebase-functions/params";
-
-export const OWNER_GEMINI_API_KEY = defineSecret("OWNER_GEMINI_API_KEY");
-export const OWNER_OPENAI_API_KEY = defineSecret("OWNER_OPENAI_API_KEY");
-export const OWNER_CLAUDE_API_KEY = defineSecret("OWNER_CLAUDE_API_KEY");
 
 interface ManagedAiRequest {
   workspaceId: string;
@@ -17,14 +12,15 @@ interface ManagedAiRequest {
 
 /**
  * Server-side Owner-Supported Managed AI Proxy.
- * Keeps master API keys strictly in Google Secret Manager, verifies membership,
- * enforces workspace lifecycle & monthly quota limits, and meters usage in
- * `workspaces/{workspaceId}/aiUsage/{YYYY-MM}`.
+ * Verifies membership, enforces workspace lifecycle & monthly quota limits,
+ * and meters usage in `workspaces/{workspaceId}/aiUsage/{YYYY-MM}`.
+ *
+ * AI provider secrets are intentionally unbound for now so deployment does not
+ * require Cloud Secret Manager entries; re-bind via `defineSecret` when ready.
  */
 export const managedAiGenerate = onCall(
   {
     region: "australia-southeast1",
-    secrets: [OWNER_GEMINI_API_KEY, OWNER_OPENAI_API_KEY, OWNER_CLAUDE_API_KEY],
     timeoutSeconds: 60,
     memory: "256MiB",
   },
@@ -104,7 +100,7 @@ export const managedAiGenerate = onCall(
     let outputTokens = 0;
 
     if (provider === "gemini") {
-      const apiKey = OWNER_GEMINI_API_KEY.value();
+      const apiKey = process.env.OWNER_GEMINI_API_KEY?.trim();
       if (!apiKey) throw new HttpsError("failed-precondition", "Owner Gemini API key not configured.");
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(endpoint, {
@@ -131,7 +127,7 @@ export const managedAiGenerate = onCall(
       inputTokens = data.usageMetadata?.promptTokenCount ?? inputTokens;
       outputTokens = data.usageMetadata?.candidatesTokenCount ?? Math.ceil(text.length / 4);
     } else if (provider === "openai") {
-      const apiKey = OWNER_OPENAI_API_KEY.value();
+      const apiKey = process.env.OWNER_OPENAI_API_KEY?.trim();
       if (!apiKey) throw new HttpsError("failed-precondition", "Owner OpenAI API key not configured.");
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -161,7 +157,7 @@ export const managedAiGenerate = onCall(
       inputTokens = data.usage?.prompt_tokens ?? inputTokens;
       outputTokens = data.usage?.completion_tokens ?? Math.ceil(text.length / 4);
     } else {
-      const apiKey = OWNER_CLAUDE_API_KEY.value();
+      const apiKey = process.env.OWNER_CLAUDE_API_KEY?.trim();
       if (!apiKey) throw new HttpsError("failed-precondition", "Owner Claude API key not configured.");
       const res = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",

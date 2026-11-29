@@ -11,10 +11,16 @@
  * To revoke:
  *   node scripts/set-platform-owner.mjs owner@yourdomain.com --revoke
  */
+import { createRequire } from "node:module";
 import process from "node:process";
-import { initializeApp, applicationDefault } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-import { getFirestore } from "firebase-admin/firestore";
+
+const requireFromFunctions = createRequire(
+  new URL("../functions/package.json", import.meta.url),
+);
+const { initializeApp, applicationDefault } =
+  requireFromFunctions("firebase-admin/app");
+const { getAuth } = requireFromFunctions("firebase-admin/auth");
+const { getFirestore } = requireFromFunctions("firebase-admin/firestore");
 
 const email = process.argv[2];
 const revoke = process.argv.includes("--revoke");
