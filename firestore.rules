@@ -13,6 +13,12 @@ service cloud.firestore {
         && request.resource.data.payload is string
         && request.resource.data.payload.size() <= 900000;
     }
+
+    // Future Authenticated User Template (see docs/AUTH_IMPLEMENTATION_GUIDE.md):
+    // match /users/{uid}/records/{recordId} {
+    //   allow read, write: if request.auth != null && request.auth.uid == uid;
+    // }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

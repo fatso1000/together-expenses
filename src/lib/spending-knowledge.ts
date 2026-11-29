@@ -48,7 +48,7 @@ const REJECT_PATTERNS: RegExp[] = [
 ];
 
 const FINANCIAL_KEYWORDS: RegExp[] = [
-  /\b(?:spend|spending|spent|expense|expenses|cost|costs|budget|budgets|money|saving|savings|save|cut|shopping|cart|buy|bought|purchase|purchases|price|prices|cheap|cheaper|expensive|afford|bill|bills|subscription|subscriptions|salary|income|earn|earning|milk|groceries|petrol|fuel|coffee|food|rent|debt|cash|dollar|nzd|usd|account|accounts|balance|balances|manage|management|managing|improve|improvement|improvements|optimize|optimization|optimise|optimisation|health|wealth|capital|fund|funds|buffer|runway|emergency|transfer|allocation|cashflow|net worth|worth|finance|financial|finances)\b/i,
+  /\b(?:spend|spending|spent|expense|expenses|cost|costs|budget|budgets|money|saving|savings|save|cut|shopping|cart|buy|bought|purchase|purchases|price|prices|cheap|cheaper|expensive|afford|bill|bills|subscription|subscriptions|salary|income|earn|earning|milk|groceries|petrol|fuel|coffee|food|rent|debt|cash|dollar|nzd|usd|account|accounts|balance|balances|manage|management|managing|improve|improvement|improvements|optimize|optimization|optimise|optimisation|health|wealth|capital|fund|funds|buffer|runway|emergency|transfer|allocation|cashflow|net worth|worth|finance|financial|finances|sale|sales|revenue|profit|margin|gst|ird|tax|stock|inventory|reorder|supplier|suppliers|till|float|eftpos|invoice|unpaid|cogs|overhead|breakeven|break-even|business|goal|goals|payday)\b/i,
 ];
 
 export function isSpendingRelatedQuery(rawQuery: string): ScopeCheckResult {

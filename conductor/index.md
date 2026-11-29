@@ -11,6 +11,7 @@
 - [Workflow](./workflow.md)
 - [Code Style Guides](./code_styleguides/)
 - [UI/UX Craft Guidelines & Building Templates](./code_styleguides/ui-craft-guidelines.md)
+- [Architecture, Modes, Region & Data Integrity Guidelines](./code_styleguides/architecture-and-modes.md)
 
 ## Tracks
 

@@ -5,6 +5,7 @@ import {
   type ExpenseDraft,
   type Currency,
   type AppData,
+  type AppMode,
   type Shop,
   type Product,
   type CategoryDefinition,
@@ -14,8 +15,18 @@ import {
   type CategoryLimit,
   type FrequentPayment,
   type SavingsRecord,
-  type AccountId,
+  type WorkspaceProfile,
+  type WorkspaceAccount,
+  type IncomeEntry,
+  type GoalBucket,
+  type AllocationPlan,
+  type SaleEntry,
+  type SaleDraft,
+  type StockMovement,
+  type StockMovementReason,
+  type DailyClose,
   categories,
+  businessDefaultCategories,
 } from "@/lib/types";
 import {
   today,
@@ -27,21 +38,49 @@ import {
   compareSpendWithInitial,
   calculateCategoryBudgetStatus,
   nextDateAfterFrequency,
-  isDateInWeek,
   getWeekStart,
   getWeekEnd,
   formatWeekdayRange,
 } from "@/lib/finance";
+import {
+  DEFAULT_ALLOCATION_PLAN,
+  calculateSafeToSpend,
+  calculateRunwayMonths,
+  totalIncome,
+} from "@/lib/finance-personal";
+import {
+  calculateBusinessAccountBalances,
+  calculateBusinessPnL,
+  calculateDailyBreakEven,
+  calculateGst,
+  calculateStockValuation,
+  getLowStockProducts,
+} from "@/lib/finance-business";
+import {
+  applyStockForExpense,
+  applyStockForSale,
+  recordManualStockAdjustment,
+  reverseStockMovementsForSource,
+} from "@/lib/stock-ledger";
+import {
+  businessCategoryDefinitions,
+  getModeConfig,
+} from "@/lib/modes";
+import { getRegionPreset } from "@/lib/regions";
+import { createNzBusinessDemoData } from "@/lib/demo-data";
 import {
   storageKey,
   readData,
   writeData,
   parseBackup,
   emptyData,
+  defaultProfile,
+  defaultAccountsForMode,
 } from "@/lib/storage";
 import type { CloudDatabase } from "@/lib/cloud";
 import { newSyncKey, validSyncKey } from "@/lib/encryption";
 import { useRates } from "@/stores/rates";
+import { useUiPreferences } from "@/stores/ui-preferences";
 import { t } from "@/lib/i18n";
 import { findProduct, productId } from "@/lib/products";
 import { itemsTotal } from "@/lib/purchases";
@@ -78,6 +117,7 @@ export const defaultCategoryDefinitions: CategoryDefinition[] = [
 export const useExpenses = defineStore("expenses", () => {
   const data = ref<AppData>(emptyData());
   const rates = useRates();
+  const uiPrefs = useUiPreferences();
   const syncStatus = shallowRef("This device only");
   const syncBusy = shallowRef(false);
   const syncConnected = shallowRef(false);
@@ -86,17 +126,53 @@ export const useExpenses = defineStore("expenses", () => {
     new URLSearchParams(location.hash.split("?")[1] ?? "").get("connect") ?? "",
   );
   let cloud: CloudDatabase | null = null;
+  const profile = computed<WorkspaceProfile>(
+    () => data.value.profile ?? defaultProfile("personal"),
+  );
+  const mode = computed<AppMode>(() => profile.value.mode ?? "personal");
+  const isBusinessMode = computed(() => mode.value === "business");
+  const isPersonalMode = computed(() => mode.value === "personal");
+  const modeConfig = computed(() => getModeConfig(mode.value));
+  const regionPreset = computed(() => getRegionPreset(profile.value.regionCode));
+  const accountsList = computed<WorkspaceAccount[]>(
+    () =>
+      data.value.accountsList ??
+      defaultAccountsForMode(mode.value, data.value.accounts),
+  );
+  const activeAccountsList = computed<WorkspaceAccount[]>(() =>
+    accountsList.value.filter((acc) => !acc.archived),
+  );
   const products = computed(() => data.value.products);
   const expenses = computed(() => data.value.expenses);
   const shops = computed(() => data.value.shops);
   const limits = computed(() => data.value.limits);
+  const incomes = computed<IncomeEntry[]>(() => data.value.incomes ?? []);
+  const goals = computed<GoalBucket[]>(() => data.value.goals ?? []);
+  const allocationPlan = computed<AllocationPlan>(
+    () => data.value.allocationPlan ?? DEFAULT_ALLOCATION_PLAN,
+  );
+  const sales = computed<SaleEntry[]>(() => data.value.sales ?? []);
+  const stockMovements = computed<StockMovement[]>(
+    () => data.value.stockMovements ?? [],
+  );
+  const dailyCloses = computed<DailyClose[]>(
+    () => data.value.dailyCloses ?? [],
+  );
   const customCategories = computed(() => data.value.customCategories ?? []);
+  const baseCategories = computed(() =>
+    isBusinessMode.value ? businessDefaultCategories : categories,
+  );
+  const baseCategoryDefinitions = computed<CategoryDefinition[]>(() =>
+    isBusinessMode.value
+      ? businessCategoryDefinitions
+      : defaultCategoryDefinitions,
+  );
   const allCategories = computed(() => [
-    ...categories,
+    ...baseCategories.value,
     ...customCategories.value.map((c) => c.name),
   ]);
   const categoryDefinitions = computed<CategoryDefinition[]>(() => [
-    ...defaultCategoryDefinitions,
+    ...baseCategoryDefinitions.value,
     ...customCategories.value,
   ]);
   const message = shallowRef("");
@@ -105,9 +181,23 @@ export const useExpenses = defineStore("expenses", () => {
   const month = shallowRef(today().slice(0, 7));
   const currency = shallowRef<Currency>("NZD");
   const editor = shallowRef<Expense | "new" | null>(null);
+  const saleEditor = shallowRef<SaleEntry | "new" | null>(null);
+  const incomeEditor = shallowRef<IncomeEntry | "new" | null>(null);
+  const dailyCloseOpen = shallowRef(false);
   const prefillShop = shallowRef("");
   const repeat = shallowRef<Expense | null>(null);
   const entryMode = shallowRef<"quick" | "items" | "receipt">("quick");
+
+  watch(
+    mode,
+    (nextMode) => {
+      uiPrefs.setMode(nextMode);
+      if (nextMode === "business" && currency.value !== "NZD") {
+        currency.value = "NZD";
+      }
+    },
+    { immediate: true },
+  );
   const currencyExpenses = computed(() =>
     expenses.value.filter((item) => item.currency === "NZD"),
   );
@@ -286,6 +376,88 @@ export const useExpenses = defineStore("expenses", () => {
     compareSpendWithInitial(monthTotal.value, initialGlobalNZD.value),
   );
 
+  // Personal Mode: Income, Safe-to-Spend & Runway
+  const monthIncomes = computed(() =>
+    incomes.value.filter((item) => item.date.startsWith(month.value)),
+  );
+  const monthIncomeTotal = computed(() => totalIncome(monthIncomes.value));
+  const daysLeftInWeek = computed(() => {
+    const todayDate = new Date(`${today()}T12:00:00`);
+    const endDate = new Date(`${weekEnd.value}T12:00:00`);
+    const diff = Math.round((endDate.getTime() - todayDate.getTime()) / 86_400_000) + 1;
+    return Math.max(1, Math.min(7, diff));
+  });
+  const safeToSpend = computed(() =>
+    calculateSafeToSpend({
+      weeklyIncomeCents: salary.value.weeklyAverageNZD ?? 0,
+      weeklyLimitCents: weeklyLimit.value,
+      weekSpentCents: weekTotal.value,
+      frequentPayments: frequentPayments.value,
+      allocationPlan: allocationPlan.value,
+      daysLeftInWeek: daysLeftInWeek.value,
+    }),
+  );
+  const runwayMonths = computed(() => {
+    const monthlyBurn = monthTotal.value > 0 ? monthTotal.value : frequentMonthlyCommitment.value;
+    return calculateRunwayMonths(totalMoney.value, monthlyBurn);
+  });
+
+  // Business Mode: Sales, P&L, Break-Even, Accounts, Inventory & GST
+  const todayIso = computed(() => today());
+  const todaySales = computed(() =>
+    sales.value.filter((s) => s.date === todayIso.value),
+  );
+  const todaySalesTotal = computed(() =>
+    todaySales.value.reduce((sum, s) => sum + s.amount, 0),
+  );
+  const monthSales = computed(() =>
+    sales.value.filter((s) => s.date.startsWith(month.value)),
+  );
+  const unpaidSales = computed(() =>
+    sales.value
+      .filter((s) => s.status === "pending")
+      .sort((a, b) => (a.dueDate ?? a.date).localeCompare(b.dueDate ?? b.date)),
+  );
+  const monthBusinessPnL = computed(() =>
+    calculateBusinessPnL({
+      sales: monthSales.value,
+      expenses: monthExpenses.value,
+      gstRegistered: Boolean(profile.value.gstRegistered),
+      gstRatePercent: profile.value.gstRatePercent ?? regionPreset.value.tax.defaultRatePercent,
+      gstInclusive: profile.value.gstInclusive ?? regionPreset.value.tax.defaultInclusive,
+    }),
+  );
+  const allTimeBusinessPnL = computed(() =>
+    calculateBusinessPnL({
+      sales: sales.value,
+      expenses: currencyExpenses.value,
+      gstRegistered: Boolean(profile.value.gstRegistered),
+      gstRatePercent: profile.value.gstRatePercent ?? regionPreset.value.tax.defaultRatePercent,
+      gstInclusive: profile.value.gstInclusive ?? regionPreset.value.tax.defaultInclusive,
+    }),
+  );
+  const dailyBreakEven = computed(() =>
+    calculateDailyBreakEven(
+      frequentPayments.value,
+      monthBusinessPnL.value.grossMarginPercent,
+    ),
+  );
+  const businessAccountBalances = computed(() =>
+    calculateBusinessAccountBalances(
+      accountsList.value,
+      sales.value,
+      currencyExpenses.value,
+    ),
+  );
+  const businessTotalCash = computed(() =>
+    businessAccountBalances.value.reduce(
+      (sum, row) => sum + row.currentBalanceCents,
+      0,
+    ),
+  );
+  const lowStockProducts = computed(() => getLowStockProducts(products.value));
+  const stockValuation = computed(() => calculateStockValuation(products.value));
+
   function displayMoney(amount: number) {
     if (currency.value === "USD") {
       return rates.rate
@@ -305,6 +477,15 @@ export const useExpenses = defineStore("expenses", () => {
     try {
       const saved = readData(localStorage);
       saved.expenses.sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt,
+      );
+      saved.sales?.sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt,
+      );
+      saved.incomes?.sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt,
+      );
+      saved.dailyCloses?.sort(
         (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt,
       );
       data.value = saved;
@@ -478,16 +659,40 @@ export const useExpenses = defineStore("expenses", () => {
         rememberPurchase(current, draft, () => crypto.randomUUID());
       }
       const now = Date.now();
-      const records = drafts.map((draft) => ({
-        ...draft,
-        id: existing?.id ?? crypto.randomUUID(),
-        createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
-      }));
+      const bizProfile = current.profile;
+      const gstActive =
+        bizProfile?.mode === "business" && Boolean(bizProfile.gstRegistered);
+      const gstRate = bizProfile?.gstRatePercent ?? 15;
+      const gstInc = bizProfile?.gstInclusive ?? true;
+
+      const records = drafts.map((draft) => {
+        const shouldComputeGst =
+          gstActive && draft.gstIncluded !== false && draft.gstAmount === undefined;
+        const record: Expense = {
+          ...draft,
+          ...(shouldComputeGst
+            ? {
+                gstIncluded: true,
+                gstAmount: calculateGst(draft.amount, gstRate, gstInc),
+              }
+            : {}),
+          id: existing?.id ?? crypto.randomUUID(),
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        return record;
+      });
       current.expenses = [
         ...records,
         ...current.expenses.filter((item) => item.id !== existing?.id),
       ];
+      for (const record of records) {
+        if (record.affectsStock) {
+          applyStockForExpense(current, record);
+        } else if (existing) {
+          reverseStockMovementsForSource(current, record.id);
+        }
+      }
     });
     message.value =
       drafts.length === 1 ? "Saved" : `${drafts.length} expenses saved`;
@@ -499,6 +704,7 @@ export const useExpenses = defineStore("expenses", () => {
       current.expenses = current.expenses.filter(
         (item) => item.id !== expense.id,
       );
+      reverseStockMovementsForSource(current, expense.id);
     });
     removedExpenses.value = removed;
     message.value = "Deleted · Undo in Data";
@@ -528,29 +734,100 @@ export const useExpenses = defineStore("expenses", () => {
     payload: OnboardingSetupPayload,
   ): Promise<{ syncEnabled: boolean; syncKey: string }> {
     const now = Date.now();
+    const targetMode: AppMode = payload.mode ?? payload.profile?.mode ?? "personal";
+
     await change((current) => {
-      current.accounts = {
-        globalInitialNZD: payload.accounts.globalInitialNZD,
-        nzInitialNZD: payload.accounts.nzInitialNZD,
-        ...(payload.accounts.globalInitialUSD !== undefined
-          ? { globalInitialUSD: payload.accounts.globalInitialUSD }
-          : {}),
-        ...(payload.accounts.globalManualNZD !== undefined
-          ? { globalManualNZD: payload.accounts.globalManualNZD }
-          : {}),
-        updatedAt: now,
-      };
-      current.salary = {
-        weeklyAverageNZD: payload.weeklySalaryNZD,
-        payDayOfWeek: payload.payDayOfWeek,
-        ...(payload.payDate ? { payDate: payload.payDate } : {}),
-        updatedAt: now,
-      };
-      current.weeklyLimit = payload.weeklyLimit;
-      current.categoryLimits = payload.categoryLimits.map((limit) => ({
-        category: limit.category.trim(),
-        amount: limit.amount,
-      }));
+      if (targetMode === "business" && payload.loadBusinessDemo) {
+        const demo = createNzBusinessDemoData(
+          payload.profile?.name?.trim() || "Kauri Corner Café",
+        );
+        Object.assign(current, demo);
+        return;
+      }
+
+      current.profile = payload.profile
+        ? {
+            ...payload.profile,
+            mode: targetMode,
+            createdAt: payload.profile.createdAt ?? now,
+            updatedAt: now,
+          }
+        : {
+            ...defaultProfile(targetMode),
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      if (payload.accountsList && payload.accountsList.length > 0) {
+        current.accountsList = payload.accountsList.map((acc) => ({
+          ...acc,
+          createdAt: acc.createdAt || now,
+          updatedAt: now,
+        }));
+      } else {
+        current.accountsList = defaultAccountsForMode(
+          targetMode,
+          payload.accounts,
+        );
+      }
+
+      if (targetMode === "personal") {
+        current.accounts = {
+          globalInitialNZD: payload.accounts.globalInitialNZD,
+          nzInitialNZD: payload.accounts.nzInitialNZD,
+          ...(payload.accounts.globalInitialUSD !== undefined
+            ? { globalInitialUSD: payload.accounts.globalInitialUSD }
+            : {}),
+          ...(payload.accounts.globalManualNZD !== undefined
+            ? { globalManualNZD: payload.accounts.globalManualNZD }
+            : {}),
+          updatedAt: now,
+        };
+        current.salary = {
+          weeklyAverageNZD: payload.weeklySalaryNZD,
+          payDayOfWeek: payload.payDayOfWeek,
+          ...(payload.payDate ? { payDate: payload.payDate } : {}),
+          updatedAt: now,
+        };
+        current.weeklyLimit = payload.weeklyLimit;
+        current.categoryLimits = payload.categoryLimits.map((limit) => ({
+          category: limit.category.trim(),
+          amount: limit.amount,
+        }));
+        if (payload.allocationPlan) {
+          current.allocationPlan = {
+            ...payload.allocationPlan,
+            updatedAt: now,
+          };
+        }
+        if (payload.initialGoal) {
+          current.goals = [
+            ...(current.goals ?? []),
+            {
+              ...payload.initialGoal,
+              id: payload.initialGoal.id || crypto.randomUUID(),
+              createdAt: payload.initialGoal.createdAt || now,
+              updatedAt: now,
+            },
+          ];
+        }
+      } else {
+        // Business mode: add starter catalog items if provided
+        if (payload.starterProducts && payload.starterProducts.length > 0) {
+          const existingIds = new Set(current.products.map((p) => p.id));
+          for (const product of payload.starterProducts) {
+            const id = product.id || productId(product.title);
+            if (!product.title.trim() || existingIds.has(id)) continue;
+            existingIds.add(id);
+            current.products.push({
+              ...product,
+              id,
+              title: product.title.trim(),
+              aliases: product.aliases ?? [],
+            });
+          }
+        }
+      }
 
       if (payload.customCategories.length > 0) {
         const existingCustom = current.customCategories ?? [];
@@ -635,21 +912,38 @@ export const useExpenses = defineStore("expenses", () => {
     removedExpenses.value = [];
     message.value = "Restored";
   }
-  async function saveShop(name: string, existing?: Shop) {
+  async function saveShop(
+    name: string,
+    existing?: Shop,
+    contact?: { phone?: string; email?: string; notes?: string },
+  ) {
     await change((current) => {
       const shop = existing
         ? current.shops.find((item) => item.id === existing.id)
         : undefined;
       if (existing && !shop) throw new Error("Shop no longer exists.");
-      if (shop) shop.name = name.trim();
-      else
+      const phone = contact?.phone?.trim();
+      const email = contact?.email?.trim();
+      const notes = contact?.notes;
+      if (shop) {
+        shop.name = name.trim();
+        if (contact !== undefined) {
+          shop.phone = phone || undefined;
+          shop.email = email || undefined;
+          shop.notes = notes?.trim() ? notes : undefined;
+        }
+      } else {
         current.shops.push({
           id: crypto.randomUUID(),
           name: name.trim(),
           items: [],
+          ...(phone ? { phone } : {}),
+          ...(email ? { email } : {}),
+          ...(notes?.trim() ? { notes } : {}),
         });
+      }
     });
-    message.value = "Shop saved";
+    message.value = isBusinessMode.value ? "Supplier saved" : "Shop saved";
   }
   async function removeShop(id: string) {
     await change((current) => {
@@ -1012,6 +1306,259 @@ export const useExpenses = defineStore("expenses", () => {
         : "Moved to Global Account";
   }
 
+  // Profile & Workspace Account Management
+  async function updateProfile(patch: Partial<WorkspaceProfile>) {
+    await change((current) => {
+      const base = current.profile ?? defaultProfile("personal");
+      current.profile = {
+        ...base,
+        ...patch,
+        updatedAt: Date.now(),
+      };
+    });
+    message.value = "Profile saved";
+  }
+
+  async function saveWorkspaceAccount(account: WorkspaceAccount) {
+    await change((current) => {
+      const list =
+        current.accountsList ??
+        defaultAccountsForMode(
+          current.profile?.mode ?? "personal",
+          current.accounts,
+        );
+      const now = Date.now();
+      const normalized: WorkspaceAccount = {
+        ...account,
+        id: account.id || crypto.randomUUID(),
+        name: account.name.trim(),
+        createdAt: account.createdAt || now,
+        updatedAt: now,
+      };
+      const idx = list.findIndex((a) => a.id === normalized.id);
+      if (idx >= 0) list[idx] = normalized;
+      else list.push(normalized);
+      current.accountsList = list;
+      // Keep legacy global/nz accounts synced in Personal mode
+      if (normalized.id === "global" && current.accounts) {
+        current.accounts.globalInitialNZD = Math.max(0, normalized.initialBalance);
+      } else if (normalized.id === "nz" && current.accounts) {
+        current.accounts.nzInitialNZD = Math.max(0, normalized.initialBalance);
+      }
+    });
+    message.value = "Account saved";
+  }
+
+  async function removeWorkspaceAccount(id: string) {
+    await change((current) => {
+      const list = current.accountsList ?? [];
+      if (list.length <= 1) {
+        throw new Error("Keep at least one active account.");
+      }
+      current.accountsList = list.filter((a) => a.id !== id);
+    });
+    message.value = "Account removed";
+  }
+
+  async function resetAndSwitchMode(targetMode?: AppMode) {
+    if (syncConnected.value) {
+      disconnectDatabase();
+    }
+    const fresh = emptyData(targetMode ?? "personal");
+    writeData(localStorage, fresh);
+    load();
+    localStorage.removeItem(onboardingCompletedKey);
+    removedExpenses.value = [];
+    editor.value = null;
+    saleEditor.value = null;
+    incomeEditor.value = null;
+    showOnboarding.value = true;
+    message.value = t("settings.modeResetToast");
+  }
+
+  async function seedBusinessDemo(businessName?: string) {
+    const demo = createNzBusinessDemoData(businessName);
+    await change((current) => Object.assign(current, demo));
+    markOnboardingCompleted();
+    showOnboarding.value = false;
+    message.value = t("business.demoLoadedToast");
+  }
+
+  // Personal Mode: Income, Goals & Payday Allocation
+  async function saveIncome(
+    entry: Omit<IncomeEntry, "id" | "createdAt" | "updatedAt">,
+    existing?: IncomeEntry,
+  ) {
+    await change((current) => {
+      current.incomes = current.incomes ?? [];
+      const now = Date.now();
+      const record: IncomeEntry = {
+        ...entry,
+        id: existing?.id ?? crypto.randomUUID(),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      current.incomes = [
+        record,
+        ...current.incomes.filter((i) => i.id !== record.id),
+      ];
+    });
+    message.value = t("plan.incomeSaved");
+  }
+
+  async function removeIncome(id: string) {
+    await change((current) => {
+      current.incomes = (current.incomes ?? []).filter((i) => i.id !== id);
+    });
+    message.value = t("plan.incomeRemoved");
+  }
+
+  async function saveGoal(
+    goal: Omit<GoalBucket, "id" | "createdAt" | "updatedAt"> & { id?: string },
+  ) {
+    await change((current) => {
+      current.goals = current.goals ?? [];
+      const now = Date.now();
+      const idx = goal.id
+        ? current.goals.findIndex((g) => g.id === goal.id)
+        : -1;
+      const existing = idx >= 0 ? current.goals[idx] : undefined;
+      const next: GoalBucket = {
+        ...goal,
+        id: existing?.id ?? goal.id ?? crypto.randomUUID(),
+        name: goal.name.trim(),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      if (idx >= 0) current.goals[idx] = next;
+      else current.goals.push(next);
+    });
+    message.value = t("plan.goalSaved");
+  }
+
+  async function contributeToGoal(id: string, deltaCents: number) {
+    await change((current) => {
+      const target = (current.goals ?? []).find((g) => g.id === id);
+      if (!target) throw new Error("Goal not found.");
+      target.currentAmount = Math.max(0, target.currentAmount + deltaCents);
+      target.updatedAt = Date.now();
+    });
+    message.value = t("plan.goalUpdated");
+  }
+
+  async function removeGoal(id: string) {
+    await change((current) => {
+      current.goals = (current.goals ?? []).filter((g) => g.id !== id);
+    });
+    message.value = t("plan.goalRemoved");
+  }
+
+  async function saveAllocationPlan(plan: AllocationPlan) {
+    await change((current) => {
+      current.allocationPlan = {
+        billsPercent: plan.billsPercent,
+        spendingPercent: plan.spendingPercent,
+        savingsPercent: plan.savingsPercent,
+        investPercent: plan.investPercent,
+        updatedAt: Date.now(),
+      };
+    });
+    message.value = t("plan.allocationSaved");
+  }
+
+  // Business Mode: Sales, Stock Movements & Daily Till Close
+  async function saveSale(draft: SaleDraft, existing?: SaleEntry) {
+    await change((current) => {
+      current.sales = current.sales ?? [];
+      if (existing && !current.sales.some((s) => s.id === existing.id)) {
+        throw new Error("Sale no longer exists.");
+      }
+      const now = Date.now();
+      const bizProfile = current.profile;
+      const gstActive = Boolean(bizProfile?.gstRegistered);
+      const gstRate = bizProfile?.gstRatePercent ?? 15;
+      const gstInc = bizProfile?.gstInclusive ?? true;
+      const computedGst =
+        draft.gstAmount !== undefined
+          ? draft.gstAmount
+          : gstActive && draft.gstIncluded !== false
+            ? calculateGst(draft.amount, gstRate, gstInc)
+            : 0;
+
+      const record: SaleEntry = {
+        ...draft,
+        gstAmount: computedGst,
+        gstIncluded: draft.gstIncluded ?? gstActive,
+        id: existing?.id ?? crypto.randomUUID(),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      current.sales = [
+        record,
+        ...current.sales.filter((s) => s.id !== record.id),
+      ];
+      applyStockForSale(current, record);
+    });
+    message.value = t("business.sales.savedToast");
+  }
+
+  async function removeSale(id: string) {
+    await change((current) => {
+      current.sales = (current.sales ?? []).filter((s) => s.id !== id);
+      reverseStockMovementsForSource(current, id);
+    });
+    message.value = t("business.sales.deletedToast");
+  }
+
+  async function markSalePaid(id: string, paymentMethod?: SaleEntry["paymentMethod"]) {
+    await change((current) => {
+      const sale = (current.sales ?? []).find((s) => s.id === id);
+      if (!sale) throw new Error("Sale not found.");
+      sale.status = "paid";
+      if (paymentMethod) sale.paymentMethod = paymentMethod;
+      sale.updatedAt = Date.now();
+    });
+    message.value = t("business.sales.markedPaidToast");
+  }
+
+  async function adjustProductStock(input: {
+    productId: string;
+    delta: number;
+    reason: Extract<StockMovementReason, "adjustment" | "waste" | "stocktake" | "restock">;
+    date?: string;
+    note?: string;
+    unitCost?: number;
+  }) {
+    await change((current) => {
+      recordManualStockAdjustment(current, {
+        productId: input.productId,
+        delta: input.delta,
+        reason: input.reason,
+        date: input.date || today(),
+        note: input.note,
+        unitCost: input.unitCost,
+      });
+    });
+    message.value = t("business.inventory.stockUpdatedToast");
+  }
+
+  async function saveDailyClose(record: DailyClose) {
+    await change((current) => {
+      current.dailyCloses = current.dailyCloses ?? [];
+      current.dailyCloses = [
+        record,
+        ...current.dailyCloses.filter((d) => d.id !== record.id),
+      ];
+    });
+    message.value = t("business.till.savedToast");
+  }
+
+  async function removeDailyClose(id: string) {
+    await change((current) => {
+      current.dailyCloses = (current.dailyCloses ?? []).filter((d) => d.id !== id);
+    });
+  }
+
   function openExpense(
     mode: "quick" | "items" | "receipt" = "quick",
     source?: Expense,
@@ -1021,8 +1568,73 @@ export const useExpenses = defineStore("expenses", () => {
     repeat.value = source ?? null;
     editor.value = "new";
   }
+
+  function openSale(existing?: SaleEntry) {
+    saleEditor.value = existing ?? "new";
+  }
+
+  function openIncome(existing?: IncomeEntry) {
+    incomeEditor.value = existing ?? "new";
+  }
+
+  function openDailyClose() {
+    dailyCloseOpen.value = true;
+  }
+
   return {
     data,
+    profile,
+    mode,
+    isBusinessMode,
+    isPersonalMode,
+    modeConfig,
+    regionPreset,
+    accountsList,
+    activeAccountsList,
+    incomes,
+    monthIncomes,
+    monthIncomeTotal,
+    goals,
+    allocationPlan,
+    safeToSpend,
+    runwayMonths,
+    sales,
+    todaySales,
+    todaySalesTotal,
+    monthSales,
+    unpaidSales,
+    monthBusinessPnL,
+    allTimeBusinessPnL,
+    dailyBreakEven,
+    businessAccountBalances,
+    businessTotalCash,
+    lowStockProducts,
+    stockValuation,
+    stockMovements,
+    dailyCloses,
+    saleEditor,
+    incomeEditor,
+    dailyCloseOpen,
+    openSale,
+    openIncome,
+    openDailyClose,
+    updateProfile,
+    saveWorkspaceAccount,
+    removeWorkspaceAccount,
+    resetAndSwitchMode,
+    seedBusinessDemo,
+    saveIncome,
+    removeIncome,
+    saveGoal,
+    contributeToGoal,
+    removeGoal,
+    saveAllocationPlan,
+    saveSale,
+    removeSale,
+    markSalePaid,
+    adjustProductStock,
+    saveDailyClose,
+    removeDailyClose,
     expenses,
     shops,
     limits,

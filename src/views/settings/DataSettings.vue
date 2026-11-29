@@ -287,6 +287,28 @@
               <Trash2 :size="16" />
               <span>{{ t("settings.deleteAllExpenses") }}</span>
             </Button>
+
+            <Button
+              type="button"
+              severity="secondary"
+              variant="outlined"
+              class="inline-flex items-center gap-2 min-h-11"
+              @click="confirmSwitchMode"
+            >
+              <RotateCcw :size="16" />
+              <span>{{ t("settings.switchModeAction") }}</span>
+            </Button>
+
+            <Button
+              v-if="store.isBusinessMode"
+              type="button"
+              severity="secondary"
+              variant="text"
+              class="inline-flex items-center gap-2 min-h-11"
+              @click="store.seedBusinessDemo()"
+            >
+              <span>{{ t("business.loadDemoData") }}</span>
+            </Button>
           </div>
         </div>
       </template>
@@ -424,6 +446,24 @@ function clear() {
     accept: async () => {
       try {
         await store.clearAll();
+        error.value = "";
+      } catch (reason) {
+        error.value = friendlyError(reason);
+      }
+    },
+  });
+}
+function confirmSwitchMode() {
+  confirm.require({
+    header: t("settings.switchModeAction"),
+    message: t("settings.switchModeConfirm"),
+    acceptLabel: t("settings.switchModeAction"),
+    rejectLabel: t("common.cancel"),
+    acceptProps: { severity: "danger" },
+    rejectProps: { severity: "secondary", variant: "outlined" },
+    accept: async () => {
+      try {
+        await store.resetAndSwitchMode();
         error.value = "";
       } catch (reason) {
         error.value = friendlyError(reason);

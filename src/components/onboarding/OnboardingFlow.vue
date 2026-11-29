@@ -60,7 +60,8 @@
       <!-- 1. Welcome Choice View -->
       <OnboardingWelcome
         v-if="viewMode === 'welcome'"
-        @choose-scratch="viewMode = 'setup'"
+        @choose-personal="startModeSetup('personal')"
+        @choose-business="startModeSetup('business')"
         @choose-connect="viewMode = 'connect'"
       />
 
@@ -109,7 +110,7 @@
                   {{
                     t("onboarding.stepOf", {
                       current: setup.currentStepIndex.value + 1,
-                      total: setup.steps.length,
+                      total: setup.steps.value.length,
                     })
                   }}
                 </span>
@@ -124,7 +125,7 @@
               <!-- Desktop Clickable Step Pills -->
               <div class="hidden sm:grid grid-cols-5 gap-1.5 pt-1">
                 <Button
-                  v-for="(stepId, index) in setup.steps"
+                  v-for="(stepId, index) in setup.steps.value"
                   :key="stepId"
                   type="button"
                   size="small"
@@ -162,7 +163,22 @@
               :setup="setup"
             />
             <OnboardingFrequentStep
-              v-else-if="setup.currentStepId.value === 'frequent'"
+              v-else-if="
+                setup.currentStepId.value === 'frequent' ||
+                setup.currentStepId.value === 'business_overhead'
+              "
+              :setup="setup"
+            />
+            <OnboardingBusinessProfileStep
+              v-else-if="setup.currentStepId.value === 'business_profile'"
+              :setup="setup"
+            />
+            <OnboardingBusinessAccountsStep
+              v-else-if="setup.currentStepId.value === 'business_accounts'"
+              :setup="setup"
+            />
+            <OnboardingBusinessCatalogStep
+              v-else-if="setup.currentStepId.value === 'business_catalog'"
               :setup="setup"
             />
             <OnboardingReviewStep
@@ -323,11 +339,15 @@ import OnboardingAccountsStep from "@/components/onboarding/OnboardingAccountsSt
 import OnboardingBudgetStep from "@/components/onboarding/OnboardingBudgetStep.vue";
 import OnboardingCategoriesStep from "@/components/onboarding/OnboardingCategoriesStep.vue";
 import OnboardingFrequentStep from "@/components/onboarding/OnboardingFrequentStep.vue";
+import OnboardingBusinessProfileStep from "@/components/onboarding/OnboardingBusinessProfileStep.vue";
+import OnboardingBusinessAccountsStep from "@/components/onboarding/OnboardingBusinessAccountsStep.vue";
+import OnboardingBusinessCatalogStep from "@/components/onboarding/OnboardingBusinessCatalogStep.vue";
 import OnboardingReviewStep from "@/components/onboarding/OnboardingReviewStep.vue";
 import {
   useOnboardingSetup,
   type OnboardingStepId,
 } from "@/composables/useOnboardingSetup";
+import type { AppMode } from "@/lib/types";
 import { useExpenses } from "@/stores/expenses";
 import { buildPrivateSyncLink } from "@/lib/sync-link";
 import { useI18n } from "@/lib/i18n";
@@ -349,8 +369,13 @@ const createdSyncKey = shallowRef("");
 const linkCopied = shallowRef(false);
 
 const progressPercent = computed(() =>
-  Math.round(((setup.currentStepIndex.value + 1) / setup.steps.length) * 100),
+  Math.round(((setup.currentStepIndex.value + 1) / setup.steps.value.length) * 100),
 );
+
+function startModeSetup(mode: AppMode) {
+  setup.selectMode(mode);
+  viewMode.value = "setup";
+}
 
 const createdPrivateLink = computed(() =>
   createdSyncKey.value

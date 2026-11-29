@@ -21,17 +21,30 @@ const app = initializeApp({
   appId: "1:249381588839:web:be7ba242ccbe4083d429c2",
 });
 const db = getFirestore(app);
+
+const LIST_RECORD_KINDS = [
+  "expenses",
+  "products",
+  "shops",
+  "frequentPayments",
+  "savingsRecords",
+  "incomes",
+  "goals",
+  "sales",
+  "stockMovements",
+  "dailyCloses",
+] as const;
+
+type ListRecordKind = (typeof LIST_RECORD_KINDS)[number];
 type RecordValue = {
-  kind:
-    | "expenses"
-    | "products"
-    | "shops"
-    | "frequentPayments"
-    | "savingsRecords"
-    | "settings";
+  kind: ListRecordKind | "settings";
   value: unknown;
 };
 type CloudRecord = { revision: string; payload: string };
+
+const MAX_TRANSACTION_MUTATIONS = 400;
+const BATCH_CHUNK_SIZE = 350;
+
 function canonical(value: unknown): string {
   function ordered(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(ordered);
@@ -46,21 +59,21 @@ function canonical(value: unknown): string {
   }
   return JSON.stringify(ordered(value));
 }
+
 function records(data: AppData): Map<string, RecordValue> {
   const result = new Map<string, RecordValue>();
-  for (const kind of [
-    "expenses",
-    "products",
-    "shops",
-    "frequentPayments",
-    "savingsRecords",
-  ] as const) {
-    for (const value of data[kind] ?? [])
+  for (const kind of LIST_RECORD_KINDS) {
+    const items = (data[kind] ?? []) as Array<{ id: string }>;
+    for (const value of items) {
       result.set(`${kind}_${value.id}`, { kind, value });
+    }
   }
   result.set("settings", {
     kind: "settings",
     value: {
+      profile: data.profile,
+      accountsList: data.accountsList ?? [],
+      allocationPlan: data.allocationPlan,
       weeklyLimit: data.weeklyLimit,
       limits: data.limits,
       categoryLimits: data.categoryLimits ?? [],
@@ -71,6 +84,11 @@ function records(data: AppData): Map<string, RecordValue> {
   });
   return result;
 }
+
+function isListRecordKind(kind: string): kind is ListRecordKind {
+  return (LIST_RECORD_KINDS as readonly string[]).includes(kind);
+}
+
 export class CloudDatabase {
   private revisions = new Map<string, string>();
   private values = new Map<string, RecordValue>();
@@ -130,15 +148,7 @@ export class CloudDatabase {
               )) as RecordValue;
               if (value.kind === "settings") {
                 Object.assign(next, value.value);
-              } else if (
-                [
-                  "expenses",
-                  "products",
-                  "shops",
-                  "frequentPayments",
-                  "savingsRecords",
-                ].includes(value.kind)
-              ) {
+              } else if (isListRecordKind(value.kind)) {
                 (next[value.kind] as unknown[]).push(value.value);
               } else {
                 throw new Error("Unexpected database record.");
@@ -183,46 +193,72 @@ export class CloudDatabase {
       (id) => canonical(next.get(id)) !== canonical(this.values.get(id)),
     );
     if (!mutations.length) return;
-    if (mutations.length > 450)
-      throw new Error(
-        "This operation changes too many records at once. Use smaller batches.",
-      );
+
     const expected = new Map(this.revisions);
     const encrypted = new Map<string, CloudRecord>();
     for (const id of mutations) {
-      if (next.has(id))
+      if (next.has(id)) {
         encrypted.set(id, {
           revision: crypto.randomUUID(),
           payload: await encrypt(this.secret, next.get(id), id),
         });
+      }
     }
+
     this.status("Saving…");
     try {
-      await runTransaction(this.database, async (transaction) => {
-        const references = mutations.map((id) =>
-          doc(
-            this.database,
-            "privateDatabases",
-            this.collectionId,
-            "records",
-            id,
-          ),
-        );
-        const current = await Promise.all(
-          references.map((reference) => transaction.get(reference)),
-        );
-        current.forEach((document, index) => {
-          if (document.data()?.revision !== expected.get(mutations[index]))
-            throw new Error(
-              "Another device changed this record. Review the latest data and try again.",
+      if (mutations.length <= MAX_TRANSACTION_MUTATIONS) {
+        // Optimistic concurrency check via transaction for normal edits
+        await runTransaction(this.database, async (transaction) => {
+          const references = mutations.map((id) =>
+            doc(
+              this.database,
+              "privateDatabases",
+              this.collectionId,
+              "records",
+              id,
+            ),
+          );
+          const current = await Promise.all(
+            references.map((reference) => transaction.get(reference)),
+          );
+          current.forEach((document, index) => {
+            if (document.data()?.revision !== expected.get(mutations[index]))
+              throw new Error(
+                "Another device changed this record. Review the latest data and try again.",
+              );
+          });
+          references.forEach((reference, index) => {
+            const record = encrypted.get(mutations[index]);
+            if (record) transaction.set(reference, record);
+            else transaction.delete(reference);
+          });
+        });
+      } else {
+        // Chunked sequential write batches for large restores/imports (> 400 records)
+        const orderedMutations = [
+          ...mutations.filter((id) => id !== "settings"),
+          ...(mutations.includes("settings") ? ["settings"] : []),
+        ];
+        for (let offset = 0; offset < orderedMutations.length; offset += BATCH_CHUNK_SIZE) {
+          const chunk = orderedMutations.slice(offset, offset + BATCH_CHUNK_SIZE);
+          const batch = writeBatch(this.database);
+          for (const id of chunk) {
+            const reference = doc(
+              this.database,
+              "privateDatabases",
+              this.collectionId,
+              "records",
+              id,
             );
-        });
-        references.forEach((reference, index) => {
-          const record = encrypted.get(mutations[index]);
-          if (record) transaction.set(reference, record);
-          else transaction.delete(reference);
-        });
-      });
+            const record = encrypted.get(id);
+            if (record) batch.set(reference, record);
+            else batch.delete(reference);
+          }
+          await batch.commit();
+        }
+      }
+
       for (const id of mutations) {
         const value = next.get(id);
         if (value) {
@@ -237,15 +273,7 @@ export class CloudDatabase {
       for (const record of this.values.values()) {
         if (record.kind === "settings") {
           Object.assign(merged, record.value);
-        } else if (
-          [
-            "expenses",
-            "products",
-            "shops",
-            "frequentPayments",
-            "savingsRecords",
-          ].includes(record.kind)
-        ) {
+        } else if (isListRecordKind(record.kind)) {
           (merged[record.kind] as unknown[]).push(record.value);
         }
       }
@@ -262,6 +290,7 @@ export class CloudDatabase {
     this.ready = false;
   }
 }
+
 function errorMessage(reason: unknown) {
   return reason instanceof Error ? reason.message : "Please reconnect.";
 }

@@ -51,6 +51,8 @@ test("App.vue imports SidebarGroupLabel and icons for settings sidebar navigatio
 
 test("App.vue defines settings navigation and renders Settings SidebarGroup with label", () => {
   const content = fs.readFileSync(appVuePath, "utf-8");
+  const modesPath = path.resolve(__dirname, "../src/lib/modes.ts");
+  const modesContent = fs.readFileSync(modesPath, "utf-8");
 
   assert.match(
     content,
@@ -59,26 +61,31 @@ test("App.vue defines settings navigation and renders Settings SidebarGroup with
   );
   assert.match(
     content,
+    /store\.modeConfig\.settingsNav/,
+    "App.vue settingsNavigation must resolve from store.modeConfig.settingsNav",
+  );
+  assert.match(
+    modesContent,
     /\/settings\/accounts/,
     "settingsNavigation must contain /settings/accounts",
   );
   assert.match(
-    content,
+    modesContent,
     /\/settings\/categories/,
     "settingsNavigation must contain /settings/categories",
   );
   assert.match(
-    content,
+    modesContent,
     /\/settings\/frequent/,
     "settingsNavigation must contain /settings/frequent",
   );
   assert.match(
-    content,
+    modesContent,
     /\/settings\/ai/,
     "settingsNavigation must contain /settings/ai",
   );
   assert.match(
-    content,
+    modesContent,
     /\/settings\/data/,
     "settingsNavigation must contain /settings/data",
   );

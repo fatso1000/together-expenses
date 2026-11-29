@@ -4,6 +4,8 @@ import { createRouter, createWebHashHistory } from "vue-router";
 import App from "@/App.vue";
 import Dashboard from "@/views/Dashboard.vue";
 import Expenses from "@/views/Expenses.vue";
+import MoneyPlan from "@/views/MoneyPlan.vue";
+import Sales from "@/views/Sales.vue";
 import Reports from "@/views/Reports.vue";
 import AiChat from "@/views/AiChat.vue";
 import Products from "@/views/Products.vue";
@@ -15,6 +17,8 @@ import FrequentPaymentsSettings from "@/views/settings/FrequentPaymentsSettings.
 import AiSettings from "@/views/settings/AiSettings.vue";
 import DataSettings from "@/views/settings/DataSettings.vue";
 import { i18nPlugin } from "@/lib/i18n";
+import { isRouteAllowedInMode } from "@/lib/modes";
+import { readData } from "@/lib/storage";
 import "@/styles.css";
 import PrimeVue from "primevue/config";
 import ToastService from "primevue/toastservice";
@@ -48,6 +52,16 @@ export const router = createRouter({
       path: "/expenses",
       component: Expenses,
       meta: { titleKey: "nav.expenses", title: "Expenses" },
+    },
+    {
+      path: "/plan",
+      component: MoneyPlan,
+      meta: { titleKey: "nav.moneyPlan", title: "Money Plan", modes: ["personal"] },
+    },
+    {
+      path: "/sales",
+      component: Sales,
+      meta: { titleKey: "business.nav.sales", title: "Sales & Cash-Up", modes: ["business"] },
     },
     {
       path: "/reports",
@@ -102,6 +116,20 @@ export const router = createRouter({
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 });
+router.beforeEach((to) => {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const mode = readData(localStorage).profile?.mode ?? "personal";
+      if (!isRouteAllowedInMode(to.path, mode)) {
+        return { path: "/" };
+      }
+    }
+  } catch {
+    // Allow navigation on storage read failure
+  }
+  return true;
+});
+
 router.afterEach((to) => {
   document.title = `${to.meta.title} · Expenses`;
   if (typeof window !== "undefined") {

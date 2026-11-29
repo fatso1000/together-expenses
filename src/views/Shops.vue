@@ -4,16 +4,55 @@
       <template #content>
         <form class="grid gap-4" @submit.prevent="saveShop">
           <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
-            <span>{{ editingShop ? t("shops.editShop") : t("shops.newShop") }}</span>
+            <span>
+              {{
+                store.isBusinessMode
+                  ? editingShop
+                    ? t("business.suppliers.editSupplier")
+                    : t("business.suppliers.newSupplier")
+                  : editingShop
+                    ? t("shops.editShop")
+                    : t("shops.newShop")
+              }}
+            </span>
             <InputText
               id="shop-name-input"
               v-model="name"
               maxlength="100"
-              :placeholder="t('shops.placeholder')"
+              :placeholder="
+                store.isBusinessMode
+                  ? t('business.suppliers.placeholder')
+                  : t('shops.placeholder')
+              "
               required
               fluid
             />
           </label>
+
+          <div v-if="store.isBusinessMode" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("business.suppliers.phone") }}</span>
+              <InputText v-model="phone" maxlength="60" placeholder="09 555 0100" fluid />
+            </label>
+            <label class="flex flex-col gap-1.5 text-xs font-medium text-muted">
+              <span>{{ t("business.suppliers.email") }}</span>
+              <InputText v-model="email" maxlength="120" placeholder="orders@supplier.co.nz" fluid />
+            </label>
+          </div>
+
+          <label
+            v-if="store.isBusinessMode"
+            class="flex flex-col gap-1.5 text-xs font-medium text-muted"
+          >
+            <span>{{ t("business.suppliers.notes") }}</span>
+            <InputText
+              v-model="notes"
+              maxlength="500"
+              :placeholder="t('business.suppliers.notesPlaceholder')"
+              fluid
+            />
+          </label>
+
           <div class="flex flex-wrap items-center gap-2.5">
             <Button
               type="submit"
@@ -22,17 +61,24 @@
               class="inline-flex items-center gap-1.5"
             >
               <Plus :size="18" />
-              <span>{{ editingShop ? t("shops.saveName") : t("shops.addShop") }}</span>
+              <span>
+                {{
+                  store.isBusinessMode
+                    ? editingShop
+                      ? t("common.save")
+                      : t("business.suppliers.addSupplier")
+                    : editingShop
+                      ? t("shops.saveName")
+                      : t("shops.addShop")
+                }}
+              </span>
             </Button>
             <Button
               v-if="editingShop"
               severity="secondary"
               variant="outlined"
               type="button"
-              @click="
-                editingShop = undefined;
-                name = '';
-              "
+              @click="resetForm"
             >
               {{ t("common.cancel") }}
             </Button>
@@ -117,6 +163,18 @@
             </div>
 
             <div
+              v-if="store.isBusinessMode && (shop.phone || shop.email || shop.notes || spentAtShop(shop.name) > 0)"
+              class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted pl-11"
+            >
+              <span v-if="spentAtShop(shop.name) > 0" class="font-semibold text-text tabular-nums">
+                {{ t("business.suppliers.totalSpent") }}: {{ store.displayMoney(spentAtShop(shop.name)) }}
+              </span>
+              <span v-if="shop.phone" class="font-mono">{{ shop.phone }}</span>
+              <span v-if="shop.email">{{ shop.email }}</span>
+              <span v-if="shop.notes" class="truncate max-w-md">{{ shop.notes }}</span>
+            </div>
+
+            <div
               v-if="removing === shop.id"
               class="p-3 rounded-xl bg-[var(--pill-bg)] border border-[var(--border)] grid gap-2"
             >
@@ -184,6 +242,9 @@ import type { Shop } from "@/lib/types";
 const store = useExpenses();
 const query = shallowRef("");
 const name = shallowRef("");
+const phone = shallowRef("");
+const email = shallowRef("");
+const notes = shallowRef("");
 const editingShop = shallowRef<Shop | undefined>();
 const failure = shallowRef("");
 const busy = shallowRef(false);
@@ -194,6 +255,21 @@ const filtered = computed(() =>
     shop.name.toLowerCase().includes(query.value.toLowerCase()),
   ),
 );
+
+function spentAtShop(shopName: string): number {
+  const lower = shopName.trim().toLowerCase();
+  return store.currencyExpenses
+    .filter((e) => e.merchant.trim().toLowerCase() === lower)
+    .reduce((sum, e) => sum + e.amount, 0);
+}
+
+function resetForm() {
+  editingShop.value = undefined;
+  name.value = "";
+  phone.value = "";
+  email.value = "";
+  notes.value = "";
+}
 
 async function run(action: () => Promise<void>) {
   busy.value = true;
@@ -209,9 +285,14 @@ async function run(action: () => Promise<void>) {
 
 async function saveShop() {
   await run(async () => {
-    await store.saveShop(name.value, editingShop.value);
-    name.value = "";
-    editingShop.value = undefined;
+    await store.saveShop(
+      name.value,
+      editingShop.value,
+      store.isBusinessMode
+        ? { phone: phone.value, email: email.value, notes: notes.value }
+        : undefined,
+    );
+    resetForm();
   });
 }
 
@@ -225,6 +306,9 @@ function startPurchase(shop: Shop) {
 async function startEditing(shop: Shop) {
   editingShop.value = shop;
   name.value = shop.name;
+  phone.value = shop.phone ?? "";
+  email.value = shop.email ?? "";
+  notes.value = shop.notes ?? "";
   await nextTick();
 
   const inputElement = document.getElementById("shop-name-input");

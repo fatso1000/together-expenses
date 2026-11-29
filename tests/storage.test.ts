@@ -151,7 +151,11 @@ test("v4 backups support accounts, salary, category limits, frequent payments, a
   };
 
   const parsed = parseBackup(JSON.stringify(rawV4));
-  assert.equal(parsed.version, 4);
+  assert.equal(parsed.version, 5);
+  assert.equal(parsed.profile?.mode, "personal");
+  assert.equal(parsed.profile?.regionCode, "NZ");
+  assert.equal(parsed.profile?.baseCurrency, "NZD");
+  assert.equal(parsed.accountsList?.length, 2);
   assert.equal(parsed.accounts?.globalInitialUSD, 500000);
   assert.equal(parsed.accounts?.globalInitialNZD, 820000);
   assert.equal(parsed.accounts?.nzInitialNZD, 250000);

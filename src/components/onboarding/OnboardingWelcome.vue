@@ -2,6 +2,10 @@
   <div class="w-full max-w-4xl mx-auto space-y-8 py-4 sm:py-8">
     <!-- Hero Intro -->
     <div class="text-center space-y-3 max-w-2xl mx-auto">
+      <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--surface-card)] border border-[var(--border)] text-xs font-semibold text-accent">
+        <MapPin :size="13" />
+        <span>New Zealand · NZD</span>
+      </div>
       <h1 class="text-3xl sm:text-5xl font-bold tracking-tight text-text m-0">
         {{ t("onboarding.welcomeTitle") }}
       </h1>
@@ -10,115 +14,126 @@
       </p>
     </div>
 
-    <!-- Primary Choice Cards -->
+    <!-- Primary Intent Mode Cards: Personal vs Business -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-      <!-- Choice 1: Configure From Scratch -->
-      <Card class="border-[var(--accent)]/40! hover:border-accent! transition-colors duration-150">
-        <template #content>
-          <div class="flex flex-col justify-between gap-6 h-full">
-            <div class="space-y-4">
-              <div class="flex items-center justify-between gap-2">
-                <div
-                  class="w-12 h-12 rounded-2xl bg-[var(--success-bg)] text-accent flex items-center justify-center"
-                >
-                  <SlidersHorizontal :size="24" />
-                </div>
-                <Tag :value="t('onboarding.scratchBadge')" severity="success" />
-              </div>
-
-              <div class="space-y-2">
-                <h2 class="text-xl font-bold text-text m-0">
-                  {{ t("onboarding.scratchTitle") }}
-                </h2>
-                <p class="text-xs sm:text-sm text-muted m-0 leading-relaxed">
-                  {{ t("onboarding.scratchDescription") }}
-                </p>
-              </div>
-
-              <div class="flex flex-wrap gap-1.5">
-                <Tag :value="t('onboarding.steps.accounts')" severity="secondary" />
-                <Tag :value="t('onboarding.steps.budget')" severity="secondary" />
-                <Tag
-                  :value="t('onboarding.steps.categories')"
-                  severity="secondary"
-                />
-                <Tag :value="t('onboarding.steps.frequent')" severity="secondary" />
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              severity="primary"
-              class="w-full inline-flex items-center justify-center gap-2 min-h-12"
-              data-testid="onboarding-start-scratch"
-              @click="emit('chooseScratch')"
-            >
-              <span>{{ t("onboarding.scratchCta") }}</span>
-              <ArrowRight :size="17" />
-            </Button>
-          </div>
-        </template>
-      </Card>
-
-      <!-- Choice 2: Connect to Existing Database -->
-      <Card class="hover:border-accent/60! transition-colors duration-150">
-        <template #content>
-          <div class="flex flex-col justify-between gap-6 h-full">
-            <div class="space-y-4">
-              <div class="flex items-center justify-between gap-2">
-                <div
-                  class="w-12 h-12 rounded-2xl bg-[var(--pill-bg)] text-accent flex items-center justify-center"
-                >
-                  <CloudDownload :size="24" />
-                </div>
-                <Tag :value="t('onboarding.connectBadge')" severity="secondary" />
-              </div>
-
-              <div class="space-y-2">
-                <h2 class="text-xl font-bold text-text m-0">
-                  {{ t("onboarding.connectTitle") }}
-                </h2>
-                <p class="text-xs sm:text-sm text-muted m-0 leading-relaxed">
-                  {{ t("onboarding.connectDescription") }}
-                </p>
-              </div>
-
-              <div class="flex items-center gap-2 text-xs text-muted">
-                <Lock :size="14" class="text-accent shrink-0" />
-                <span>AES-256-GCM</span>
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              severity="secondary"
-              variant="outlined"
-              class="w-full inline-flex items-center justify-center gap-2 min-h-12"
-              data-testid="onboarding-choose-connect"
-              @click="emit('chooseConnect')"
-            >
-              <Link2 :size="17" />
-              <span>{{ t("onboarding.connectCta") }}</span>
-            </Button>
-          </div>
-        </template>
-      </Card>
-    </div>
-
-    <!-- Subtle Secondary Footer: Restore JSON Backup -->
-    <div class="flex flex-col items-center gap-2 pt-2">
-      <div
-        class="flex flex-wrap items-center justify-center gap-2 text-xs text-muted"
+      <!-- Mode 1: Personal Finance -->
+      <article
+        class="rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface-card)] p-5 sm:p-6 shadow-md flex flex-col justify-between gap-6 transition-colors duration-150 hover:border-accent"
       >
-        <span>{{ t("onboarding.restorePrompt") }}</span>
+        <div class="space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div
+              class="w-12 h-12 rounded-2xl bg-[var(--success-bg)] text-accent flex items-center justify-center"
+            >
+              <Wallet :size="24" />
+            </div>
+            <Tag :value="t('onboarding.personalBadge')" severity="success" />
+          </div>
+
+          <div class="space-y-2">
+            <h2 class="text-xl font-bold text-text m-0">
+              {{ t("onboarding.personalTitle") }}
+            </h2>
+            <p class="text-xs sm:text-sm text-muted m-0 leading-relaxed">
+              {{ t("onboarding.personalDescription") }}
+            </p>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            <Tag :value="t('onboarding.personalTagPlan')" severity="secondary" />
+            <Tag :value="t('onboarding.personalTagBudget')" severity="secondary" />
+            <Tag :value="t('onboarding.personalTagGoals')" severity="secondary" />
+            <Tag :value="t('onboarding.personalTagPrices')" severity="secondary" />
+          </div>
+        </div>
+
         <Button
           type="button"
-          variant="link"
+          severity="primary"
+          class="w-full inline-flex items-center justify-center gap-2 min-h-12"
+          data-testid="onboarding-start-scratch"
+          @click="emit('choosePersonal')"
+        >
+          <span>{{ t("onboarding.personalCta") }}</span>
+          <ArrowRight :size="17" />
+        </Button>
+      </article>
+
+      <!-- Mode 2: Local Business Tracker -->
+      <article
+        class="rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-5 sm:p-6 shadow-md flex flex-col justify-between gap-6 transition-colors duration-150 hover:border-accent"
+      >
+        <div class="space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div
+              class="w-12 h-12 rounded-2xl bg-[var(--pill-bg)] text-accent flex items-center justify-center"
+            >
+              <Store :size="24" />
+            </div>
+            <Tag :value="t('onboarding.businessBadge')" severity="info" />
+          </div>
+
+          <div class="space-y-2">
+            <h2 class="text-xl font-bold text-text m-0">
+              {{ t("onboarding.businessTitle") }}
+            </h2>
+            <p class="text-xs sm:text-sm text-muted m-0 leading-relaxed">
+              {{ t("onboarding.businessDescription") }}
+            </p>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            <Tag :value="t('onboarding.businessTagSales')" severity="secondary" />
+            <Tag :value="t('onboarding.businessTagStock')" severity="secondary" />
+            <Tag :value="t('onboarding.businessTagGst')" severity="secondary" />
+            <Tag :value="t('onboarding.businessTagProfit')" severity="secondary" />
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          severity="secondary"
+          variant="outlined"
+          class="w-full inline-flex items-center justify-center gap-2 min-h-12"
+          data-testid="onboarding-start-business"
+          @click="emit('chooseBusiness')"
+        >
+          <span>{{ t("onboarding.businessCta") }}</span>
+          <ArrowRight :size="17" />
+        </Button>
+      </article>
+    </div>
+
+    <!-- Secondary Row: Connect Existing Device & Restore JSON Backup -->
+    <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)]/80 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 text-xs text-muted">
+        <Lock :size="15" class="text-accent shrink-0" />
+        <span>{{ t("onboarding.connectDescription") }}</span>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-center gap-2 shrink-0">
+        <Button
+          type="button"
+          severity="secondary"
+          variant="outlined"
           size="small"
-          class="p-0! h-auto! text-xs inline-flex items-center gap-1"
+          class="inline-flex items-center gap-1.5 min-h-11"
+          data-testid="onboarding-choose-connect"
+          @click="emit('chooseConnect')"
+        >
+          <Link2 :size="15" />
+          <span>{{ t("onboarding.connectCta") }}</span>
+        </Button>
+
+        <Button
+          type="button"
+          severity="secondary"
+          variant="text"
+          size="small"
+          class="inline-flex items-center gap-1.5 min-h-11"
           @click="backupInput?.click()"
         >
-          <Upload :size="13" />
+          <Upload :size="15" />
           <span>{{ t("onboarding.restoreAction") }}</span>
         </Button>
         <input
@@ -130,9 +145,10 @@
           @change="handleRestore"
         />
       </div>
+    </div>
 
+    <div v-if="restoreError" class="flex justify-center">
       <Message
-        v-if="restoreError"
         severity="error"
         :closable="false"
         class="max-w-md w-full"
@@ -147,22 +163,22 @@
 import { shallowRef, useTemplateRef } from "vue";
 import {
   ArrowRight,
-  CloudDownload,
   Link2,
   Lock,
-  ShieldCheck,
-  SlidersHorizontal,
+  MapPin,
+  Store,
   Upload,
+  Wallet,
 } from "lucide-vue-next";
 import Button from "primevue/button";
-import Card from "primevue/card";
 import Message from "primevue/message";
 import Tag from "primevue/tag";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { useI18n } from "@/lib/i18n";
 
 const emit = defineEmits<{
-  chooseScratch: [];
+  choosePersonal: [];
+  chooseBusiness: [];
   chooseConnect: [];
 }>();
 

@@ -1,5 +1,6 @@
 <template>
-  <div class="grid grid-cols-1 gap-4 sm:gap-5 min-w-0">
+  <BusinessReportsView v-if="store.isBusinessMode" />
+  <div v-else class="grid grid-cols-1 gap-4 sm:gap-5 min-w-0">
     <!-- Timeframe & Range Controls -->
     <Card class="min-w-0" aria-label="Report timeframe controls">
       <template #content>
@@ -885,6 +886,7 @@
 </template>
 
 <script setup lang="ts">
+import BusinessReportsView from "@/components/business/BusinessReportsView.vue";
 import { computed, ref, shallowRef } from "vue";
 import { RouterLink } from "vue-router";
 import {

@@ -1,62 +1,70 @@
 <template>
-  <!-- Compact Weekly Limit Alert when Exceeded -->
-  <Message
-    v-if="isOverWeeklyLimit"
-    severity="error"
-    :closable="false"
-    class="mb-3"
-  >
-    <div class="flex items-center gap-2 text-xs">
-      <AlertCircle :size="16" class="shrink-0" />
-      <span>
-        {{
-          t("dashboard.overWeeklyLimit", {
-            amount: store.displayMoney(store.weekTotal - store.weeklyLimit),
-          })
-        }}
-      </span>
-    </div>
-  </Message>
+  <!-- Business Mode Dashboard -->
+  <BusinessDashboardWidgets v-if="store.isBusinessMode" />
 
-  <!-- User-customizable Homepage Widget Stack -->
-  <div class="grid min-w-0">
-    <template v-for="widgetId in ui.visibleWidgets" :key="widgetId">
-      <!-- Quick Entry Actions -->
-      <div
-        v-if="widgetId === 'quick_actions'"
-        class="grid grid-cols-3 gap-2 sm:gap-2.5 mb-5"
-        data-testid="quick-entry-actions"
-      >
-        <RectangleButton
-          :icon="Bolt"
-          :label="t('dashboard.quickAmount')"
-          iconPos="top"
-          fluid
-          severity="secondary"
-          variant="outlined"
-          @click="store.openExpense('quick')"
-        />
-        <RectangleButton
-          :icon="Plus"
-          :label="t('dashboard.addItems')"
-          iconPos="top"
-          fluid
-          severity="secondary"
-          variant="outlined"
-          @click="store.openExpense('items')"
-        />
-        <RectangleButton
-          :icon="Receipt"
-          :label="t('dashboard.scanReceipt')"
-          iconPos="top"
-          fluid
-          severity="primary"
-          @click="store.openExpense('receipt')"
-        />
+  <!-- Personal Mode Dashboard -->
+  <template v-else>
+    <!-- Compact Weekly Limit Alert when Exceeded -->
+    <Message
+      v-if="isOverWeeklyLimit"
+      severity="error"
+      :closable="false"
+      class="mb-3"
+    >
+      <div class="flex items-center gap-2 text-xs">
+        <AlertCircle :size="16" class="shrink-0" />
+        <span>
+          {{
+            t("dashboard.overWeeklyLimit", {
+              amount: store.displayMoney(store.weekTotal - store.weeklyLimit),
+            })
+          }}
+        </span>
       </div>
+    </Message>
 
-      <!-- Weekly Limit & Structured Budgets -->
-      <WeeklyLimit v-else-if="widgetId === 'weekly_limit'" />
+    <!-- User-customizable Homepage Widget Stack -->
+    <div class="grid min-w-0">
+      <template v-for="widgetId in ui.visibleWidgets" :key="widgetId">
+        <!-- Quick Entry Actions -->
+        <div
+          v-if="widgetId === 'quick_actions'"
+          class="grid grid-cols-3 gap-2 sm:gap-2.5 mb-5"
+          data-testid="quick-entry-actions"
+        >
+          <RectangleButton
+            :icon="Bolt"
+            :label="t('dashboard.quickAmount')"
+            iconPos="top"
+            fluid
+            severity="secondary"
+            variant="outlined"
+            @click="store.openExpense('quick')"
+          />
+          <RectangleButton
+            :icon="Plus"
+            :label="t('dashboard.addItems')"
+            iconPos="top"
+            fluid
+            severity="secondary"
+            variant="outlined"
+            @click="store.openExpense('items')"
+          />
+          <RectangleButton
+            :icon="Receipt"
+            :label="t('dashboard.scanReceipt')"
+            iconPos="top"
+            fluid
+            severity="primary"
+            @click="store.openExpense('receipt')"
+          />
+        </div>
+
+        <!-- Safe-to-Spend & Money Focus Hero -->
+        <SafeToSpendCard v-else-if="widgetId === 'safe_to_spend'" />
+
+        <!-- Weekly Limit & Structured Budgets -->
+        <WeeklyLimit v-else-if="widgetId === 'weekly_limit'" />
 
       <!-- Accounts & Total Money Overview -->
       <AccountsOverview v-else-if="widgetId === 'accounts_overview'" />
@@ -170,6 +178,7 @@
       </Card>
     </template>
   </div>
+  </template>
 </template>
 
 <script setup lang="ts">
@@ -179,6 +188,8 @@ import { useExpenses } from "@/stores/expenses";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { total, previousMonth } from "@/lib/finance";
 import { t } from "@/lib/i18n";
+import BusinessDashboardWidgets from "@/components/business/BusinessDashboardWidgets.vue";
+import SafeToSpendCard from "@/components/SafeToSpendCard.vue";
 import ExpenseList from "@/components/ExpenseList.vue";
 import CategoryBreakdown from "@/components/CategoryBreakdown.vue";
 import WeeklyLimit from "@/components/WeeklyLimit.vue";

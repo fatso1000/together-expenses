@@ -124,6 +124,9 @@
           <SidebarFooter>
             <SidebarMenu>
               <SidebarMenuItem>
+                <AccountBadge :expanded="isMobile || open" />
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <Button
                   type="button"
                   variant="text"
@@ -217,6 +220,17 @@
             </Button>
             <!-- Icon-only below sm so long page titles are not truncated on phones -->
             <Button
+              v-if="store.isBusinessMode"
+              class="record-sale rounded-full! px-3! sm:px-3.5! py-2! text-xs! sm:text-sm! font-semibold!"
+              :aria-label="t('business.recordSale')"
+              :title="t('business.recordSale')"
+              @click="store.openSale()"
+            >
+              <Plus :size="17" />
+              <span class="hidden sm:inline">{{ t("business.recordSale") }}</span>
+            </Button>
+            <Button
+              v-else
               class="add-expense rounded-full! px-3! sm:px-3.5! py-2! text-xs! sm:text-sm! font-semibold!"
               :aria-label="t('common.addExpense')"
               :title="t('common.addExpense')"
@@ -231,9 +245,10 @@
         <div
           v-if="
             !route.path.startsWith('/settings') &&
-            !['/shops', '/products', '/chat'].includes(route.path)
+            !['/shops', '/products', '/chat', '/plan'].includes(route.path)
           "
-          class="grid grid-cols-2 sm:inline-flex flex-wrap items-end gap-2.5 p-2.5 sm:p-0 rounded-2xl sm:rounded-none bg-[var(--surface)]/70 sm:bg-transparent border border-[var(--border)] sm:border-0"
+          class="grid sm:inline-flex flex-wrap items-end gap-2.5 p-2.5 sm:p-0 rounded-2xl sm:rounded-none bg-[var(--surface)]/70 sm:bg-transparent border border-[var(--border)] sm:border-0"
+          :class="store.modeConfig.showUsdDisplayToggle ? 'grid-cols-2' : 'grid-cols-1'"
         >
           <div class="flex flex-col gap-1 text-[11px] sm:text-xs font-medium text-muted min-w-0">
             <label for="month-input">{{ t("common.month") }}</label>
@@ -246,7 +261,10 @@
               fluid
             />
           </div>
-          <div class="flex flex-col gap-1 text-[11px] sm:text-xs font-medium text-muted min-w-0">
+          <div
+            v-if="store.modeConfig.showUsdDisplayToggle"
+            class="flex flex-col gap-1 text-[11px] sm:text-xs font-medium text-muted min-w-0"
+          >
             <label for="currency-input">{{ t("common.display") }}</label>
             <Select
               v-model="store.currency"
@@ -337,6 +355,24 @@
         "
       />
 
+      <SaleForm
+        v-if="store.saleEditor"
+        :key="store.saleEditor === 'new' ? 'new-sale' : store.saleEditor.id"
+        :existing="store.saleEditor === 'new' ? undefined : store.saleEditor"
+        @close="store.saleEditor = null"
+      />
+
+      <IncomeForm
+        v-if="store.incomeEditor"
+        :key="store.incomeEditor === 'new' ? 'new-income' : store.incomeEditor.id"
+        :existing="store.incomeEditor === 'new' ? undefined : store.incomeEditor"
+        @close="store.incomeEditor = null"
+      />
+
+      <DailyCloseDrawer v-if="store.isBusinessMode" />
+
+      <AuthModal />
+
       <DashboardCustomizer />
 
       <!-- Hidden while the drawer is open so it does not float above the backdrop -->
@@ -382,7 +418,7 @@
 </template>
 
 <script setup lang="ts">
-import { watch, watchEffect, computed, shallowRef, onMounted, onBeforeUnmount } from "vue";
+import { watch, watchEffect, computed, shallowRef, onMounted, onBeforeUnmount, type Component } from "vue";
 import { useRoute, useRouter, RouterLink } from "vue-router";
 import { useRegisterSW } from "virtual:pwa-register/vue";
 import {
@@ -406,8 +442,18 @@ import {
   Languages,
   Settings as SettingsIcon,
   SlidersHorizontal,
+  Target,
+  BadgeDollarSign,
+  Package,
+  Truck,
+  Building2,
 } from "lucide-vue-next";
 import ExpenseForm from "@/components/ExpenseForm.vue";
+import SaleForm from "@/components/business/SaleForm.vue";
+import DailyCloseDrawer from "@/components/business/DailyCloseDrawer.vue";
+import IncomeForm from "@/components/IncomeForm.vue";
+import AccountBadge from "@/components/auth/AccountBadge.vue";
+import AuthModal from "@/components/auth/AuthModal.vue";
 import DashboardCustomizer from "@/components/DashboardCustomizer.vue";
 import MobileDockBar from "@/components/MobileDockBar.vue";
 import OnboardingFlow from "@/components/onboarding/OnboardingFlow.vue";
@@ -416,6 +462,7 @@ import { useExpenses } from "@/stores/expenses";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { buildAppBackgroundStyle } from "@/lib/dashboard-layout";
 import { useI18n } from "@/lib/i18n";
+import type { ModeNavItem } from "@/lib/modes";
 import DatePicker from "primevue/datepicker";
 import Select from "primevue/select";
 import Button from "primevue/button";
@@ -562,56 +609,67 @@ onBeforeUnmount(() => {
   }
 });
 
+const NAV_ICONS: Record<ModeNavItem["iconName"], Component> = {
+  LayoutDashboard,
+  Receipt,
+  ChartNoAxesCombined,
+  Sparkles,
+  Scale,
+  Store,
+  Target,
+  BadgeDollarSign,
+  Package,
+  Truck,
+  Wallet,
+  Tags,
+  CalendarClock,
+  Bot,
+  Database,
+  Settings: SettingsIcon,
+  Building2,
+};
+
+function resolveNavItems(items: readonly ModeNavItem[]) {
+  return items.map((item) => ({
+    path: item.path,
+    label: t(item.labelKey),
+    icon: NAV_ICONS[item.iconName],
+  }));
+}
+
 const currentTab = computed(() => route.path);
 
-const navigation = computed(() => [
-  { path: "/", label: t("nav.overview"), icon: LayoutDashboard },
-  { path: "/expenses", label: t("nav.expenses"), icon: Receipt },
-  { path: "/reports", label: t("nav.reports"), icon: ChartNoAxesCombined },
-  { path: "/chat", label: t("nav.aiChat"), icon: Sparkles },
-  { path: "/products", label: t("nav.products"), icon: Scale },
-  { path: "/shops", label: t("nav.shops"), icon: Store },
-]);
+const navigation = computed(() =>
+  resolveNavItems(store.modeConfig.primaryNav),
+);
 
-const mobileDockItems = computed(() => [
-  { path: "/", label: t("nav.overview"), icon: LayoutDashboard },
-  { path: "/expenses", label: t("nav.expenses"), icon: Receipt },
-  { path: "/reports", label: t("nav.reports"), icon: ChartNoAxesCombined },
-  { path: "/chat", label: t("nav.aiChat"), icon: Sparkles },
-  { path: "/settings", label: t("nav.settingsGroup"), icon: SettingsIcon },
-]);
+const mobileDockItems = computed(() =>
+  resolveNavItems(store.modeConfig.mobileDock),
+);
 
 const backNavigation = computed<{ to: string; label: string } | null>(() => {
   if (route.path.startsWith("/settings/")) {
     return { to: "/settings", label: t("nav.settingsGroup") };
   }
   if (route.path === "/shops") {
-    return { to: "/products", label: t("nav.products") };
+    return {
+      to: "/products",
+      label: t(store.modeConfig.terminology.productsNavKey),
+    };
   }
   return null;
 });
 
-const settingsNavigation = computed(() => [
-  {
-    path: "/settings/accounts",
-    label: t("nav.settingsAccounts"),
-    icon: Wallet,
-  },
-  {
-    path: "/settings/categories",
-    label: t("nav.settingsCategories"),
-    icon: Tags,
-  },
-  {
-    path: "/settings/frequent",
-    label: t("nav.settingsFrequent"),
-    icon: CalendarClock,
-  },
-  { path: "/settings/ai", label: t("nav.settingsAi"), icon: Bot },
-  { path: "/settings/data", label: t("nav.settingsData"), icon: Database },
-]);
+const settingsNavigation = computed(() =>
+  resolveNavItems(store.modeConfig.settingsNav),
+);
 
 const pageHeading = computed(() => {
+  const navMatch = [
+    ...store.modeConfig.primaryNav,
+    ...store.modeConfig.settingsNav,
+  ].find((item) => item.path === route.path);
+  if (navMatch) return t(navMatch.labelKey);
   const key = route.meta.titleKey as string | undefined;
   if (key) return t(key);
   return (route.meta.title as string) || t("nav.overview");

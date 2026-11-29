@@ -1,3 +1,5 @@
+import type { RegionCode } from "@/lib/regions";
+
 export const defaultCategories = [
   "Groceries",
   "Petrol",
@@ -15,9 +17,36 @@ export const defaultCategories = [
   "Other",
 ] as const;
 
+export const businessDefaultCategories = [
+  "Stock & Inventory",
+  "Packaging",
+  "Rent & Lease",
+  "Power & Utilities",
+  "Staff & Wages",
+  "Marketing",
+  "EFTPOS & Bank Fees",
+  "Vehicle & Delivery",
+  "ACC & Insurance",
+  "Equipment & Repairs",
+  "Software & Subscriptions",
+  "Professional Fees",
+  "Other",
+] as const;
+
+export const businessSaleCategories = [
+  "Counter Sales",
+  "Food & Beverage",
+  "Retail Goods",
+  "Services",
+  "Wholesale",
+  "Online Orders",
+  "Other",
+] as const;
+
 export const categories = defaultCategories;
 export type DefaultCategory = (typeof defaultCategories)[number];
-export type Category = DefaultCategory | (string & {});
+export type BusinessDefaultCategory = (typeof businessDefaultCategories)[number];
+export type Category = DefaultCategory | BusinessDefaultCategory | (string & {});
 
 export interface CategoryDefinition {
   id: string;
@@ -26,8 +55,40 @@ export interface CategoryDefinition {
   color: string;
   isDefault?: boolean;
 }
+
+export type AppMode = "personal" | "business";
+export type BusinessType = "cafe" | "retail" | "services" | "trades" | "custom";
 export type Currency = "NZD" | "USD";
-export type AccountId = "global" | "nz";
+export type CurrencyCode = Currency | (string & {});
+export type AccountId = "global" | "nz" | (string & {});
+
+export type AccountKind = "spending" | "savings" | "cash" | "bank" | "digital";
+
+export interface WorkspaceProfile {
+  mode: AppMode;
+  name: string;
+  regionCode: RegionCode;
+  baseCurrency: CurrencyCode;
+  displayCurrency?: CurrencyCode;
+  businessType?: BusinessType;
+  gstRegistered?: boolean;
+  gstRatePercent?: number;
+  gstInclusive?: boolean;
+  gstFilingMonths?: 2 | 6;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface WorkspaceAccount {
+  id: AccountId;
+  name: string;
+  kind: AccountKind;
+  currency: CurrencyCode;
+  initialBalance: number; // integer cents
+  archived?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export interface AccountDefinition {
   id: AccountId;
@@ -85,6 +146,119 @@ export interface SavingsRecord {
   createdAt: number;
 }
 
+export type IncomeSource =
+  | "salary"
+  | "freelance"
+  | "bonus"
+  | "refund"
+  | "investment"
+  | "other";
+
+export interface IncomeEntry {
+  id: string;
+  amount: number; // integer cents
+  currency: Currency;
+  source: IncomeSource;
+  accountId: AccountId;
+  date: string;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GoalBucket {
+  id: string;
+  name: string;
+  targetAmount: number; // integer cents
+  currentAmount: number; // integer cents
+  allocationPercent?: number;
+  targetDate?: string;
+  color: string;
+  icon: string;
+  archived?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AllocationPlan {
+  billsPercent: number;
+  spendingPercent: number;
+  savingsPercent: number;
+  investPercent: number;
+  updatedAt?: number;
+}
+
+export type PaymentMethod = "cash" | "eftpos" | "transfer" | "online" | "other";
+export type PaymentStatus = "paid" | "pending";
+export type ExpenseType = "cogs" | "operating";
+
+export interface SaleItem {
+  id: string;
+  productId?: string;
+  title: string;
+  unit?: Unit;
+  quantity: number;
+  unitPrice: number; // integer cents
+  unitCost?: number; // integer cents snapshot for COGS
+  discount?: number; // integer cents
+}
+
+export interface SaleDraft {
+  amount: number; // integer cents
+  currency: Currency;
+  paymentMethod: PaymentMethod;
+  accountId: AccountId;
+  status: PaymentStatus;
+  customerName?: string;
+  dueDate?: string;
+  items?: SaleItem[];
+  costTotal?: number; // integer cents
+  gstAmount?: number; // integer cents
+  gstIncluded?: boolean;
+  category: string;
+  date: string;
+  note: string;
+}
+
+export interface SaleEntry extends SaleDraft {
+  id: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type StockMovementReason =
+  | "sale"
+  | "restock"
+  | "adjustment"
+  | "waste"
+  | "stocktake"
+  | "reversal";
+
+export interface StockMovement {
+  id: string;
+  productId: string;
+  delta: number; // positive adds stock, negative deducts stock
+  reason: StockMovementReason;
+  sourceId?: string; // links to SaleEntry.id or Expense.id
+  unitCost?: number; // integer cents
+  date: string;
+  note?: string;
+  createdAt: number;
+}
+
+export interface DailyClose {
+  id: string;
+  date: string;
+  openingFloat: number; // integer cents
+  cashSales: number; // integer cents
+  cashExpenses: number; // integer cents
+  expectedCash: number; // integer cents
+  countedCash: number; // integer cents
+  variance: number; // countedCash - expectedCash (integer cents)
+  note?: string;
+  createdAt: number;
+}
+
 export interface ExpenseDraft {
   items?: PurchaseItem[];
   adjustment?: number;
@@ -95,7 +269,13 @@ export interface ExpenseDraft {
   note: string;
   date: string;
   accountId?: AccountId;
+  expenseType?: ExpenseType;
+  gstAmount?: number;
+  gstIncluded?: boolean;
+  status?: PaymentStatus;
+  affectsStock?: boolean;
 }
+
 export interface Expense extends ExpenseDraft {
   id: string;
   createdAt: number;
@@ -104,12 +284,22 @@ export interface Expense extends ExpenseDraft {
 }
 
 export type Unit = "each" | "kg" | "g" | "lb" | "oz" | "L" | "ml" | "m" | "cm";
+
 export interface Product {
   id: string;
   title: string;
   aliases: string[];
   unit: Unit;
+  sku?: string;
+  category?: string;
+  sellingPrice?: number; // integer cents
+  defaultCost?: number; // integer cents
+  trackStock?: boolean;
+  stockQuantity?: number;
+  reorderLevel?: number;
+  preferredSupplierId?: string;
 }
+
 export interface PurchaseItem {
   productId?: string;
   unit?: Unit;
@@ -120,24 +310,33 @@ export interface PurchaseItem {
   unitPrice: number;
   quantity: number;
 }
+
 export interface SavedItem {
   id: string;
   title: string;
   unitPrice: number;
   currency: Currency;
 }
+
 export interface Shop {
   id: string;
   name: string;
   items: SavedItem[];
+  phone?: string;
+  email?: string;
+  notes?: string;
 }
+
 export interface MonthlyLimit {
   month: string;
   currency: Currency;
   amount: number;
 }
+
 export interface AppData {
-  version: 4;
+  version: 5;
+  profile?: WorkspaceProfile;
+  accountsList?: WorkspaceAccount[];
   products: Product[];
   weeklyLimit: number;
   categoryLimits?: CategoryLimit[];
@@ -149,7 +348,14 @@ export interface AppData {
   salary?: SalaryConfig;
   frequentPayments?: FrequentPayment[];
   savingsRecords?: SavingsRecord[];
+  incomes?: IncomeEntry[];
+  goals?: GoalBucket[];
+  allocationPlan?: AllocationPlan;
+  sales?: SaleEntry[];
+  stockMovements?: StockMovement[];
+  dailyCloses?: DailyClose[];
 }
+
 export interface ItemInput {
   productId?: string;
   unit?: Unit;
@@ -160,4 +366,3 @@ export interface ItemInput {
   price: string;
   quantity: string;
 }
-

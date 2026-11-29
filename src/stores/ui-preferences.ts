@@ -1,9 +1,13 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
+import type { AppMode } from "@/lib/types";
 import {
   BACKGROUND_PRESETS,
   DEFAULT_CUSTOM_GRADIENT,
   DEFAULT_DASHBOARD_ORDER,
+  DEFAULT_BUSINESS_DASHBOARD_ORDER,
+  getDashboardWidgetsForMode,
+  getDefaultOrderForMode,
   moveWidgetByStep,
   normalizeDashboardOrder,
   normalizeHexColor,
@@ -17,9 +21,16 @@ import {
 
 export const UI_PREFERENCES_STORAGE_KEY = "expenses-ui-preferences-v1";
 
+interface ModeLayoutPreferences {
+  widgetOrder: DashboardWidgetId[];
+  hiddenWidgets: DashboardWidgetId[];
+}
+
 interface PersistedUiPreferences {
   widgetOrder: DashboardWidgetId[];
   hiddenWidgets: DashboardWidgetId[];
+  businessWidgetOrder?: DashboardWidgetId[];
+  businessHiddenWidgets?: DashboardWidgetId[];
   backgroundPreset: BackgroundPresetId;
   customGradient: CustomGradientConfig;
 }
@@ -30,11 +41,22 @@ const VALID_PRESETS = new Set<string>([
 ]);
 const VALID_DIRECTIONS = new Set<string>(["135deg", "180deg", "45deg", "radial"]);
 
-function readPersistedPreferences(): PersistedUiPreferences {
-  const defaults: PersistedUiPreferences = {
-    widgetOrder: [...DEFAULT_DASHBOARD_ORDER],
-    hiddenWidgets: [],
-    backgroundPreset: "emerald-forest",
+function readPersistedPreferences(): {
+  personal: ModeLayoutPreferences;
+  business: ModeLayoutPreferences;
+  backgroundPreset: BackgroundPresetId;
+  customGradient: CustomGradientConfig;
+} {
+  const defaults = {
+    personal: {
+      widgetOrder: [...DEFAULT_DASHBOARD_ORDER],
+      hiddenWidgets: [] as DashboardWidgetId[],
+    },
+    business: {
+      widgetOrder: [...DEFAULT_BUSINESS_DASHBOARD_ORDER],
+      hiddenWidgets: [] as DashboardWidgetId[],
+    },
+    backgroundPreset: "emerald-forest" as BackgroundPresetId,
     customGradient: { ...DEFAULT_CUSTOM_GRADIENT },
   };
 
@@ -46,8 +68,20 @@ function readPersistedPreferences(): PersistedUiPreferences {
     const parsed = JSON.parse(raw) as Partial<PersistedUiPreferences>;
     const custom = parsed.customGradient;
     return {
-      widgetOrder: normalizeDashboardOrder(parsed.widgetOrder),
-      hiddenWidgets: normalizeHiddenWidgets(parsed.hiddenWidgets),
+      personal: {
+        widgetOrder: normalizeDashboardOrder(parsed.widgetOrder, "personal"),
+        hiddenWidgets: normalizeHiddenWidgets(parsed.hiddenWidgets, "personal"),
+      },
+      business: {
+        widgetOrder: normalizeDashboardOrder(
+          parsed.businessWidgetOrder,
+          "business",
+        ),
+        hiddenWidgets: normalizeHiddenWidgets(
+          parsed.businessHiddenWidgets,
+          "business",
+        ),
+      },
       backgroundPreset:
         typeof parsed.backgroundPreset === "string" &&
         VALID_PRESETS.has(parsed.backgroundPreset)
@@ -85,13 +119,47 @@ function readPersistedPreferences(): PersistedUiPreferences {
 export const useUiPreferences = defineStore("ui-preferences", () => {
   const initial = readPersistedPreferences();
 
-  const widgetOrder = ref<DashboardWidgetId[]>(initial.widgetOrder);
-  const hiddenWidgets = ref<DashboardWidgetId[]>(initial.hiddenWidgets);
+  const activeMode = shallowRef<AppMode>("personal");
+  const personalOrder = ref<DashboardWidgetId[]>(initial.personal.widgetOrder);
+  const personalHidden = ref<DashboardWidgetId[]>(initial.personal.hiddenWidgets);
+  const businessOrder = ref<DashboardWidgetId[]>(initial.business.widgetOrder);
+  const businessHidden = ref<DashboardWidgetId[]>(initial.business.hiddenWidgets);
+
   const backgroundPreset = shallowRef<BackgroundPresetId>(initial.backgroundPreset);
   const customGradient = ref<CustomGradientConfig>(initial.customGradient);
 
   const customizerOpen = shallowRef(false);
   const customizerTab = shallowRef<"layout" | "background">("layout");
+
+  const widgetOrder = computed<DashboardWidgetId[]>({
+    get: () =>
+      activeMode.value === "business" ? businessOrder.value : personalOrder.value,
+    set: (next) => {
+      if (activeMode.value === "business") {
+        businessOrder.value = next;
+      } else {
+        personalOrder.value = next;
+      }
+    },
+  });
+
+  const hiddenWidgets = computed<DashboardWidgetId[]>({
+    get: () =>
+      activeMode.value === "business"
+        ? businessHidden.value
+        : personalHidden.value,
+    set: (next) => {
+      if (activeMode.value === "business") {
+        businessHidden.value = next;
+      } else {
+        personalHidden.value = next;
+      }
+    },
+  });
+
+  const activeWidgetsMeta = computed(() =>
+    getDashboardWidgetsForMode(activeMode.value),
+  );
 
   const visibleWidgets = computed<DashboardWidgetId[]>(() =>
     widgetOrder.value.filter((id) => !hiddenWidgets.value.includes(id)),
@@ -105,12 +173,18 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
     BACKGROUND_PRESETS.find((p) => p.id === backgroundPreset.value) ?? null,
   );
 
+  function setMode(mode: AppMode) {
+    activeMode.value = mode;
+  }
+
   function persist() {
     try {
       if (typeof localStorage === "undefined") return;
       const payload: PersistedUiPreferences = {
-        widgetOrder: widgetOrder.value,
-        hiddenWidgets: hiddenWidgets.value,
+        widgetOrder: personalOrder.value,
+        hiddenWidgets: personalHidden.value,
+        businessWidgetOrder: businessOrder.value,
+        businessHiddenWidgets: businessHidden.value,
         backgroundPreset: backgroundPreset.value,
         customGradient: customGradient.value,
       };
@@ -158,7 +232,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
   }
 
   function resetLayout() {
-    widgetOrder.value = [...DEFAULT_DASHBOARD_ORDER];
+    widgetOrder.value = [...getDefaultOrderForMode(activeMode.value)];
     hiddenWidgets.value = [];
     persist();
   }
@@ -201,6 +275,9 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
   }
 
   return {
+    activeMode,
+    setMode,
+    activeWidgetsMeta,
     widgetOrder,
     hiddenWidgets,
     visibleWidgets,

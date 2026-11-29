@@ -1,5 +1,6 @@
 <template>
-  <Card>
+  <BusinessSettingsPanel v-if="store.isBusinessMode" />
+  <Card v-else>
     <template #content>
       <div class="space-y-5">
         <div class="space-y-1">
@@ -177,6 +178,7 @@ import { shallowRef, ref, computed, watch } from "vue";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { parseOptionalMoney, parseIsoDate, formatIsoDate } from "@/lib/finance";
 import { Wallet, RefreshCw, Check } from "lucide-vue-next";
+import BusinessSettingsPanel from "@/components/business/BusinessSettingsPanel.vue";
 import { t } from "@/lib/i18n";
 import Button from "primevue/button";
 import Card from "primevue/card";

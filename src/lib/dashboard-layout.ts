@@ -1,5 +1,8 @@
-export type DashboardWidgetId =
+import type { AppMode } from "@/lib/types";
+
+export type PersonalWidgetId =
   | "quick_actions"
+  | "safe_to_spend"
   | "weekly_limit"
   | "accounts_overview"
   | "frequent_payments"
@@ -8,6 +11,19 @@ export type DashboardWidgetId =
   | "recent_expenses"
   | "category_breakdown"
   | "weekly_spending";
+
+export type BusinessWidgetId =
+  | "biz_quick_actions"
+  | "biz_today_sales"
+  | "biz_profit_summary"
+  | "biz_accounts"
+  | "biz_gst_reserve"
+  | "biz_low_stock"
+  | "biz_unpaid_tabs"
+  | "biz_recent_sales"
+  | "biz_overhead";
+
+export type DashboardWidgetId = PersonalWidgetId | BusinessWidgetId;
 
 export interface DashboardWidgetMeta {
   id: DashboardWidgetId;
@@ -31,6 +47,12 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidgetMeta[] = [
     labelKey: "customizer.widgets.quick_actions",
     descKey: "customizer.widgetDescs.quick_actions",
     previewType: "actions",
+  },
+  {
+    id: "safe_to_spend",
+    labelKey: "customizer.widgets.safe_to_spend",
+    descKey: "customizer.widgetDescs.safe_to_spend",
+    previewType: "kpis",
   },
   {
     id: "weekly_limit",
@@ -82,10 +104,83 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidgetMeta[] = [
   },
 ] as const;
 
+export const BUSINESS_DASHBOARD_WIDGETS: readonly DashboardWidgetMeta[] = [
+  {
+    id: "biz_quick_actions",
+    labelKey: "customizer.widgets.biz_quick_actions",
+    descKey: "customizer.widgetDescs.biz_quick_actions",
+    previewType: "actions",
+  },
+  {
+    id: "biz_today_sales",
+    labelKey: "customizer.widgets.biz_today_sales",
+    descKey: "customizer.widgetDescs.biz_today_sales",
+    previewType: "kpis",
+  },
+  {
+    id: "biz_profit_summary",
+    labelKey: "customizer.widgets.biz_profit_summary",
+    descKey: "customizer.widgetDescs.biz_profit_summary",
+    previewType: "bars",
+  },
+  {
+    id: "biz_accounts",
+    labelKey: "customizer.widgets.biz_accounts",
+    descKey: "customizer.widgetDescs.biz_accounts",
+    previewType: "accounts",
+  },
+  {
+    id: "biz_gst_reserve",
+    labelKey: "customizer.widgets.biz_gst_reserve",
+    descKey: "customizer.widgetDescs.biz_gst_reserve",
+    previewType: "gauge",
+  },
+  {
+    id: "biz_low_stock",
+    labelKey: "customizer.widgets.biz_low_stock",
+    descKey: "customizer.widgetDescs.biz_low_stock",
+    previewType: "list",
+  },
+  {
+    id: "biz_unpaid_tabs",
+    labelKey: "customizer.widgets.biz_unpaid_tabs",
+    descKey: "customizer.widgetDescs.biz_unpaid_tabs",
+    previewType: "bills",
+  },
+  {
+    id: "biz_recent_sales",
+    labelKey: "customizer.widgets.biz_recent_sales",
+    descKey: "customizer.widgetDescs.biz_recent_sales",
+    previewType: "list",
+  },
+  {
+    id: "biz_overhead",
+    labelKey: "customizer.widgets.biz_overhead",
+    descKey: "customizer.widgetDescs.biz_overhead",
+    previewType: "categories",
+  },
+] as const;
+
 export const DEFAULT_DASHBOARD_ORDER: readonly DashboardWidgetId[] =
   DASHBOARD_WIDGETS.map((w) => w.id);
 
-const VALID_WIDGET_IDS = new Set<string>(DEFAULT_DASHBOARD_ORDER);
+export const DEFAULT_BUSINESS_DASHBOARD_ORDER: readonly DashboardWidgetId[] =
+  BUSINESS_DASHBOARD_WIDGETS.map((w) => w.id);
+
+export function getDashboardWidgetsForMode(mode: AppMode): readonly DashboardWidgetMeta[] {
+  return mode === "business" ? BUSINESS_DASHBOARD_WIDGETS : DASHBOARD_WIDGETS;
+}
+
+export function getDefaultOrderForMode(mode: AppMode): readonly DashboardWidgetId[] {
+  return mode === "business"
+    ? DEFAULT_BUSINESS_DASHBOARD_ORDER
+    : DEFAULT_DASHBOARD_ORDER;
+}
+
+const VALID_WIDGET_IDS = new Set<string>([
+  ...DEFAULT_DASHBOARD_ORDER,
+  ...DEFAULT_BUSINESS_DASHBOARD_ORDER,
+]);
 
 export function isDashboardWidgetId(value: unknown): value is DashboardWidgetId {
   return typeof value === "string" && VALID_WIDGET_IDS.has(value);
@@ -93,15 +188,22 @@ export function isDashboardWidgetId(value: unknown): value is DashboardWidgetId 
 
 export function normalizeDashboardOrder(
   candidate: unknown,
+  mode: AppMode = "personal",
 ): DashboardWidgetId[] {
+  const defaultOrder = getDefaultOrderForMode(mode);
+  const allowed = new Set<string>(defaultOrder);
   const list = Array.isArray(candidate) ? candidate : [];
   const next: DashboardWidgetId[] = [];
   for (const item of list) {
-    if (isDashboardWidgetId(item) && !next.includes(item)) {
-      next.push(item);
+    if (
+      typeof item === "string" &&
+      allowed.has(item) &&
+      !next.includes(item as DashboardWidgetId)
+    ) {
+      next.push(item as DashboardWidgetId);
     }
   }
-  for (const fallback of DEFAULT_DASHBOARD_ORDER) {
+  for (const fallback of defaultOrder) {
     if (!next.includes(fallback)) {
       next.push(fallback);
     }
@@ -109,17 +211,26 @@ export function normalizeDashboardOrder(
   return next;
 }
 
-export function normalizeHiddenWidgets(candidate: unknown): DashboardWidgetId[] {
+export function normalizeHiddenWidgets(
+  candidate: unknown,
+  mode: AppMode = "personal",
+): DashboardWidgetId[] {
+  const defaultOrder = getDefaultOrderForMode(mode);
+  const allowed = new Set<string>(defaultOrder);
   const list = Array.isArray(candidate) ? candidate : [];
   const hidden: DashboardWidgetId[] = [];
   for (const item of list) {
-    if (isDashboardWidgetId(item) && !hidden.includes(item)) {
-      hidden.push(item);
+    if (
+      typeof item === "string" &&
+      allowed.has(item) &&
+      !hidden.includes(item as DashboardWidgetId)
+    ) {
+      hidden.push(item as DashboardWidgetId);
     }
   }
   // Always keep at least one widget visible
-  if (hidden.length >= DEFAULT_DASHBOARD_ORDER.length) {
-    return hidden.slice(0, DEFAULT_DASHBOARD_ORDER.length - 1);
+  if (hidden.length >= defaultOrder.length) {
+    return hidden.slice(0, defaultOrder.length - 1);
   }
   return hidden;
 }

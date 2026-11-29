@@ -6,17 +6,31 @@ import {
   totalFrequentWeekly,
 } from "@/lib/finance";
 import {
+  ALLOCATION_PRESETS,
+  DEFAULT_ALLOCATION_PLAN,
+} from "@/lib/finance-personal";
+import {
   getOllamaHost,
   getOllamaModel,
   isLocalDesktopApp,
 } from "@/lib/ollama";
 import {
   categories as defaultCategories,
+  businessDefaultCategories,
+  type AllocationPlan,
+  type AppMode,
+  type BusinessType,
   type CategoryDefinition,
   type CategoryLimit,
   type DayOfWeek,
   type FrequentPayment,
+  type GoalBucket,
+  type Product,
+  type WorkspaceAccount,
 } from "@/lib/types";
+import { DEFAULT_REGION_CODE, type RegionCode } from "@/lib/regions";
+import { getBusinessTypePreset } from "@/lib/modes";
+import { productId } from "@/lib/products";
 import type { OnboardingSetupPayload } from "@/lib/onboarding";
 
 export type OnboardingStepId =
@@ -24,6 +38,10 @@ export type OnboardingStepId =
   | "budget"
   | "categories"
   | "frequent"
+  | "business_profile"
+  | "business_accounts"
+  | "business_catalog"
+  | "business_overhead"
   | "review";
 
 export interface OnboardingBudgetRow {
@@ -40,6 +58,14 @@ export const ONBOARDING_STEPS: OnboardingStepId[] = [
   "review",
 ];
 
+export const BUSINESS_ONBOARDING_STEPS: OnboardingStepId[] = [
+  "business_profile",
+  "business_accounts",
+  "business_catalog",
+  "business_overhead",
+  "review",
+];
+
 function safeParseCents(value: string): number {
   const trimmed = value.trim();
   if (!trimmed) return 0;
@@ -53,11 +79,21 @@ function safeParseCents(value: string): number {
 export function useOnboardingSetup() {
   const store = useExpenses();
 
+  const selectedMode = shallowRef<AppMode>("personal");
   const currentStepIndex = shallowRef(0);
   const submitting = shallowRef(false);
   const submitError = shallowRef("");
 
-  // Step 1: Accounts & Salary
+  const steps = computed<OnboardingStepId[]>(() =>
+    selectedMode.value === "business"
+      ? BUSINESS_ONBOARDING_STEPS
+      : ONBOARDING_STEPS,
+  );
+
+  // Region template (New Zealand / NZD active today, extensible)
+  const regionCode = shallowRef<RegionCode>(DEFAULT_REGION_CODE);
+
+  // Personal Step 1: Accounts & Salary
   const accountsForm = reactive({
     usdInitial: "",
     nzdInitial: "",
@@ -67,7 +103,7 @@ export function useOnboardingSetup() {
     payDate: "",
   });
 
-  // Step 2: Weekly Spending Limit
+  // Personal Step 2: Weekly Spending Limit & Money Plan
   const budgetMode = shallowRef<"structured" | "quick">("structured");
   const singleWeeklyLimit = shallowRef("");
   const categoryLimitRows = ref<OnboardingBudgetRow[]>([
@@ -76,33 +112,68 @@ export function useOnboardingSetup() {
     { id: "starter-bills", category: "Bills", amountText: "" },
     { id: "starter-shopping", category: "Shopping", amountText: "" },
   ]);
+  const allocationPresetId = shallowRef<string>(ALLOCATION_PRESETS[0].id);
+  const initialGoalName = shallowRef("");
+  const initialGoalTarget = shallowRef("");
 
-  // Step 3: Custom Categories
+  // Business Steps 1-3: Profile, Cash & Bank Accounts, Catalog
+  const businessForm = reactive({
+    name: "",
+    businessType: "cafe" as BusinessType,
+    gstRegistered: true,
+    gstRatePercent: 15,
+    gstInclusive: true,
+    gstFilingMonths: 2 as 2 | 6,
+    cashTillFloat: "300.00",
+    bankInitial: "",
+    eftposInitial: "",
+    includeStarterCatalog: true,
+    loadBusinessDemo: false,
+  });
+
+  // Custom Categories (shared)
   const customCategories = ref<CategoryDefinition[]>([]);
 
-  // Step 4: Frequent Payments
+  // Frequent Payments / Fixed Overhead (shared)
   const frequentPayments = ref<FrequentPayment[]>([]);
 
-  // Step 5: Local AI (desktop only) & Cloud Sync
+  // Review: Local AI (desktop only) & Cloud Sync
   const isDesktop = isLocalDesktopApp();
   const ollamaHost = shallowRef(getOllamaHost());
   const ollamaModel = shallowRef(getOllamaModel());
   const enableCloudSync = shallowRef(false);
 
   const currentStepId = computed<OnboardingStepId>(
-    () => ONBOARDING_STEPS[currentStepIndex.value] ?? "accounts",
+    () => steps.value[currentStepIndex.value] ?? steps.value[0],
   );
 
   const isFirstStep = computed(() => currentStepIndex.value === 0);
   const isLastStep = computed(
-    () => currentStepIndex.value === ONBOARDING_STEPS.length - 1,
+    () => currentStepIndex.value === steps.value.length - 1,
   );
 
-  // Combined categories (14 presets + any custom categories added in Step 3)
-  const availableCategories = computed<string[]>(() => [
-    ...defaultCategories,
-    ...customCategories.value.map((cat) => cat.name),
-  ]);
+  const selectedAllocationPlan = computed<AllocationPlan>(() => {
+    const match = ALLOCATION_PRESETS.find((p) => p.id === allocationPresetId.value);
+    return match ? { ...match.plan } : { ...DEFAULT_ALLOCATION_PLAN };
+  });
+
+  const starterBusinessProducts = computed<Product[]>(() => {
+    const preset = getBusinessTypePreset(businessForm.businessType);
+    return preset.starterProducts.map((item) => ({
+      ...item,
+      id: productId(item.title),
+      aliases: [],
+    }));
+  });
+
+  // Combined categories for the active onboarding mode
+  const availableCategories = computed<string[]>(() => {
+    const base =
+      selectedMode.value === "business"
+        ? businessDefaultCategories
+        : defaultCategories;
+    return [...base, ...customCategories.value.map((cat) => cat.name)];
+  });
 
   // Derived numeric cents for live previews
   const globalInitialNzdCents = computed(() =>
@@ -172,6 +243,12 @@ export function useOnboardingSetup() {
   const frequentMonthlyCommitmentCents = computed(() =>
     totalFrequentMonthly(frequentPayments.value),
   );
+
+  function selectMode(mode: AppMode) {
+    selectedMode.value = mode;
+    currentStepIndex.value = 0;
+    submitError.value = "";
+  }
 
   function convertUsdToNzd() {
     if (!accountsForm.usdInitial.trim() || !store.rates.rate) return;
@@ -256,7 +333,7 @@ export function useOnboardingSetup() {
   }
 
   function nextStep() {
-    if (currentStepIndex.value < ONBOARDING_STEPS.length - 1) {
+    if (currentStepIndex.value < steps.value.length - 1) {
       currentStepIndex.value += 1;
     }
   }
@@ -268,7 +345,7 @@ export function useOnboardingSetup() {
   }
 
   function goToStep(stepId: OnboardingStepId) {
-    const index = ONBOARDING_STEPS.indexOf(stepId);
+    const index = steps.value.indexOf(stepId);
     if (index >= 0) {
       currentStepIndex.value = index;
     }
@@ -281,6 +358,93 @@ export function useOnboardingSetup() {
     submitting.value = true;
     submitError.value = "";
     try {
+      const now = Date.now();
+
+      if (selectedMode.value === "business") {
+        const cashFloat = parseOptionalMoney(businessForm.cashTillFloat);
+        const bankInitial = parseOptionalMoney(businessForm.bankInitial);
+        const eftposInitial = parseOptionalMoney(businessForm.eftposInitial);
+
+        const accountsList: WorkspaceAccount[] = [
+          {
+            id: "cash-till",
+            name: "Cash Till",
+            kind: "cash",
+            currency: "NZD",
+            initialBalance: cashFloat,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: "biz-bank",
+            name: "Business Bank",
+            kind: "bank",
+            currency: "NZD",
+            initialBalance: bankInitial,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: "eftpos",
+            name: "EFTPOS / Online",
+            kind: "digital",
+            currency: "NZD",
+            initialBalance: eftposInitial,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ];
+
+        const normalizedOverhead = frequentPayments.value.map((fp) => ({
+          ...fp,
+          accountId: "biz-bank",
+        }));
+
+        const payload: OnboardingSetupPayload = {
+          mode: "business",
+          profile: {
+            mode: "business",
+            name: businessForm.name.trim() || "My NZ Business",
+            regionCode: regionCode.value,
+            baseCurrency: "NZD",
+            businessType: businessForm.businessType,
+            gstRegistered: businessForm.gstRegistered,
+            gstRatePercent: businessForm.gstRegistered ? businessForm.gstRatePercent : 0,
+            gstInclusive: businessForm.gstInclusive,
+            gstFilingMonths: businessForm.gstFilingMonths,
+            createdAt: now,
+            updatedAt: now,
+          },
+          accountsList,
+          accounts: {
+            globalInitialNZD: 0,
+            nzInitialNZD: 0,
+          },
+          weeklySalaryNZD: 0,
+          payDayOfWeek: 1,
+          weeklyLimit: 0,
+          categoryLimits: [],
+          customCategories: [...customCategories.value],
+          frequentPayments: normalizedOverhead,
+          starterProducts: businessForm.includeStarterCatalog
+            ? starterBusinessProducts.value
+            : [],
+          loadBusinessDemo: businessForm.loadBusinessDemo,
+          ...(isDesktop
+            ? {
+                ollama: {
+                  host: ollamaHost.value,
+                  model: ollamaModel.value,
+                },
+              }
+            : {}),
+          enableCloudSync: enableCloudSync.value,
+        };
+
+        return await store.completeOnboardingSetup(payload);
+      }
+
+      // Personal mode submission
       const globalNZD = parseOptionalMoney(accountsForm.nzdInitial);
       const globalUSD = accountsForm.usdInitial.trim()
         ? parseOptionalMoney(accountsForm.usdInitial)
@@ -295,7 +459,32 @@ export function useOnboardingSetup() {
           ? structuredWeeklyTotalCents.value
           : parseOptionalMoney(singleWeeklyLimit.value);
 
+      const goalTargetCents = safeParseCents(initialGoalTarget.value);
+      const initialGoal: GoalBucket | undefined =
+        initialGoalName.value.trim() && goalTargetCents > 0
+          ? {
+              id: crypto.randomUUID(),
+              name: initialGoalName.value.trim(),
+              targetAmount: goalTargetCents,
+              currentAmount: 0,
+              color: "#38e2ab",
+              icon: "Target",
+              createdAt: now,
+              updatedAt: now,
+            }
+          : undefined;
+
       const payload: OnboardingSetupPayload = {
+        mode: "personal",
+        profile: {
+          mode: "personal",
+          name: "Personal Finance",
+          regionCode: regionCode.value,
+          baseCurrency: "NZD",
+          displayCurrency: "NZD",
+          createdAt: now,
+          updatedAt: now,
+        },
         accounts: {
           globalInitialNZD: globalNZD,
           ...(globalUSD !== undefined ? { globalInitialUSD: globalUSD } : {}),
@@ -311,6 +500,8 @@ export function useOnboardingSetup() {
         categoryLimits: categoryLimitsToSave,
         customCategories: [...customCategories.value],
         frequentPayments: [...frequentPayments.value],
+        allocationPlan: selectedAllocationPlan.value,
+        ...(initialGoal ? { initialGoal } : {}),
         ...(isDesktop
           ? {
               ollama: {
@@ -332,7 +523,10 @@ export function useOnboardingSetup() {
   }
 
   return {
-    steps: ONBOARDING_STEPS,
+    selectedMode,
+    selectMode,
+    regionCode,
+    steps,
     currentStepIndex,
     currentStepId,
     isFirstStep,
@@ -340,9 +534,15 @@ export function useOnboardingSetup() {
     submitting,
     submitError,
     accountsForm,
+    businessForm,
+    starterBusinessProducts,
     budgetMode,
     singleWeeklyLimit,
     categoryLimitRows,
+    allocationPresetId,
+    selectedAllocationPlan,
+    initialGoalName,
+    initialGoalTarget,
     customCategories,
     frequentPayments,
     availableCategories,

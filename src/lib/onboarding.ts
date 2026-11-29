@@ -1,10 +1,16 @@
 import type {
+  AllocationPlan,
   AppData,
+  AppMode,
   CategoryDefinition,
   CategoryLimit,
   DayOfWeek,
   FinancialAccounts,
   FrequentPayment,
+  GoalBucket,
+  Product,
+  WorkspaceAccount,
+  WorkspaceProfile,
 } from "@/lib/types";
 
 export const onboardingCompletedKey = "expenses-onboarding-completed";
@@ -17,6 +23,9 @@ export interface OnboardingVisibilityInput {
 }
 
 export interface OnboardingSetupPayload {
+  mode?: AppMode;
+  profile?: WorkspaceProfile;
+  accountsList?: WorkspaceAccount[];
   accounts: FinancialAccounts;
   weeklySalaryNZD: number;
   payDayOfWeek: DayOfWeek;
@@ -25,6 +34,10 @@ export interface OnboardingSetupPayload {
   categoryLimits: CategoryLimit[];
   customCategories: CategoryDefinition[];
   frequentPayments: FrequentPayment[];
+  allocationPlan?: AllocationPlan;
+  initialGoal?: GoalBucket;
+  starterProducts?: Product[];
+  loadBusinessDemo?: boolean;
   ollama?: {
     host: string;
     model: string;
@@ -37,6 +50,10 @@ export interface OnboardingSetupPayload {
  */
 export function hasAppData(data: AppData): boolean {
   if (data.expenses.length > 0) return true;
+  if ((data.sales?.length ?? 0) > 0) return true;
+  if ((data.incomes?.length ?? 0) > 0) return true;
+  if ((data.goals?.length ?? 0) > 0) return true;
+  if ((data.dailyCloses?.length ?? 0) > 0) return true;
   if (data.shops.length > 0) return true;
   if (data.products.length > 0) return true;
   if (data.limits.length > 0) return true;
@@ -46,11 +63,17 @@ export function hasAppData(data: AppData): boolean {
   if ((data.frequentPayments?.length ?? 0) > 0) return true;
   if ((data.savingsRecords?.length ?? 0) > 0) return true;
 
+  if (data.profile?.mode === "business") return true;
+
   const accounts = data.accounts;
   if (accounts) {
     if ((accounts.globalInitialNZD ?? 0) > 0) return true;
     if ((accounts.globalInitialUSD ?? 0) > 0) return true;
     if ((accounts.nzInitialNZD ?? 0) > 0) return true;
+  }
+
+  if (data.accountsList?.some((acc) => acc.initialBalance !== 0)) {
+    return true;
   }
 
   const salary = data.salary;

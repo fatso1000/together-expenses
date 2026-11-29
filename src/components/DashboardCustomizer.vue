@@ -402,6 +402,7 @@ import { useUiPreferences } from "@/stores/ui-preferences";
 import {
   BACKGROUND_PRESETS,
   DASHBOARD_WIDGETS,
+  BUSINESS_DASHBOARD_WIDGETS,
   buildAppBackgroundStyle,
   type DashboardWidgetId,
   type DashboardWidgetMeta,
@@ -423,7 +424,12 @@ const draggingId = shallowRef<DashboardWidgetId | null>(null);
 const dragOverId = shallowRef<DashboardWidgetId | null>(null);
 
 function metaFor(id: DashboardWidgetId): DashboardWidgetMeta {
-  return DASHBOARD_WIDGETS.find((w) => w.id === id) ?? DASHBOARD_WIDGETS[0];
+  return (
+    ui.activeWidgetsMeta.find((w) => w.id === id) ??
+    DASHBOARD_WIDGETS.find((w) => w.id === id) ??
+    BUSINESS_DASHBOARD_WIDGETS.find((w) => w.id === id) ??
+    ui.activeWidgetsMeta[0]
+  );
 }
 
 function onDragStart(widgetId: DashboardWidgetId, event: DragEvent) {

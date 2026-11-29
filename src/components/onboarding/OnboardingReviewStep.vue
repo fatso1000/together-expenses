@@ -13,7 +13,90 @@
     </div>
 
     <!-- Summary Cards Grid -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div
+      v-if="setup.selectedMode.value === 'business'"
+      class="grid grid-cols-1 sm:grid-cols-2 gap-3"
+    >
+      <Card class="card-inner">
+        <template #content>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="text-xs font-bold uppercase tracking-wider text-muted">
+                {{ t("onboarding.steps.business_profile") }}
+              </strong>
+              <Button
+                type="button"
+                variant="link"
+                size="small"
+                class="p-0! h-auto! text-xs"
+                @click="setup.goToStep('business_profile')"
+              >
+                {{ t("onboarding.reviewEdit") }}
+              </Button>
+            </div>
+            <div class="grid gap-1 text-xs">
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("business.setup.businessName") }}:</span>
+                <strong class="text-text">{{ setup.businessForm.name || "My NZ Business" }}</strong>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("region.label") }}:</span>
+                <strong class="text-text">New Zealand (NZD)</strong>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">NZ GST:</span>
+                <strong class="text-accent">
+                  {{ setup.businessForm.gstRegistered ? "15% Registered" : "Not Registered" }}
+                </strong>
+              </div>
+            </div>
+          </div>
+        </template>
+      </Card>
+
+      <Card class="card-inner">
+        <template #content>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="text-xs font-bold uppercase tracking-wider text-muted">
+                {{ t("onboarding.steps.business_catalog") }}
+              </strong>
+              <Button
+                type="button"
+                variant="link"
+                size="small"
+                class="p-0! h-auto! text-xs"
+                @click="setup.goToStep('business_catalog')"
+              >
+                {{ t("onboarding.reviewEdit") }}
+              </Button>
+            </div>
+            <div class="grid gap-1 text-xs">
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("onboarding.includeStarterCatalog") }}:</span>
+                <strong class="text-text">
+                  {{
+                    setup.businessForm.loadBusinessDemo
+                      ? "NZ Café Demo"
+                      : setup.businessForm.includeStarterCatalog
+                        ? `${setup.starterBusinessProducts.value.length} items`
+                        : t("onboarding.reviewNotSet")
+                  }}
+                </strong>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-muted">{{ t("onboarding.steps.business_overhead") }}:</span>
+                <strong class="text-text">
+                  {{ setup.frequentPayments.value.length }}
+                </strong>
+              </div>
+            </div>
+          </div>
+        </template>
+      </Card>
+    </div>
+
+    <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <!-- Accounts & Salary Summary -->
       <Card class="card-inner">
         <template #content>

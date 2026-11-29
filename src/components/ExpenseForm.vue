@@ -241,21 +241,17 @@
                   <template #value="slotProps">
                     <div v-if="slotProps.value" class="flex items-center gap-2">
                       <component
-                        :is="slotProps.value === 'global' ? Wallet : PiggyBank"
+                        :is="slotProps.value === 'nz' ? PiggyBank : Wallet"
                         :size="16"
                         class="text-accent"
                       />
-                      <span class="truncate">{{
-                        slotProps.value === "global"
-                          ? t("accounts.globalEveryday")
-                          : t("accounts.nzSavings")
-                      }}</span>
+                      <span class="truncate">{{ accountLabelFor(slotProps.value) }}</span>
                     </div>
                   </template>
                   <template #option="slotProps">
                     <div class="flex items-center gap-2.5">
                       <component
-                        :is="slotProps.option.value === 'global' ? Wallet : PiggyBank"
+                        :is="slotProps.option.value === 'nz' ? PiggyBank : Wallet"
                         :size="16"
                         class="text-accent"
                       />
@@ -266,6 +262,43 @@
                     </div>
                   </template>
                 </Select>
+              </div>
+
+              <!-- Business Mode Expense Classification (COGS vs Overhead & Stock Restock) -->
+              <div
+                v-if="store.isBusinessMode"
+                class="rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-3.5 space-y-3"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-text">
+                    {{ t("business.expenses.classification") }}
+                  </span>
+                  <SelectButton
+                    v-model="expenseType"
+                    :options="expenseTypeOptions"
+                    optionLabel="label"
+                    optionValue="value"
+                    :allowEmpty="false"
+                    size="small"
+                  />
+                </div>
+
+                <div
+                  v-if="mode !== 'quick'"
+                  class="flex items-center gap-2.5 pt-2 border-t border-white/8"
+                >
+                  <Checkbox
+                    v-model="affectsStock"
+                    inputId="expense-restock-checkbox"
+                    binary
+                  />
+                  <label
+                    for="expense-restock-checkbox"
+                    class="text-xs text-text cursor-pointer"
+                  >
+                    {{ t("business.expenses.restockInventory") }}
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -699,15 +732,37 @@ function searchShops(event: AutoCompleteCompleteEvent) {
     .filter((name) => !query || name.toLowerCase().includes(query));
 }
 
+const defaultCategoryForMode = store.isBusinessMode
+  ? "Stock & Inventory"
+  : "Groceries";
+const defaultAccountForMode = (
+  store.isBusinessMode
+    ? store.activeAccountsList.find((a) => a.kind === "bank")?.id ??
+      store.activeAccountsList[0]?.id ??
+      "biz-bank"
+    : "global"
+) as AccountId;
+
 const form = reactive({
   amount: source ? (source.amount / 100).toFixed(2) : "",
   currency: "NZD" as const,
   merchant: source?.merchant ?? store.prefillShop,
-  category: source?.category ?? "Groceries",
+  category: source?.category ?? defaultCategoryForMode,
   date: props.expense?.date ?? today(),
   note: source?.note ?? "",
-  accountId: (source?.accountId ?? "global") as AccountId,
+  accountId: (source?.accountId ?? defaultAccountForMode) as AccountId,
 });
+
+const expenseType = shallowRef<"cogs" | "operating">(
+  source?.expenseType ??
+    (form.category.toLowerCase().includes("stock") ? "cogs" : "operating"),
+);
+const affectsStock = shallowRef<boolean>(source?.affectsStock ?? false);
+
+const expenseTypeOptions = computed(() => [
+  { value: "cogs" as const, label: t("business.expenses.typeCogs") },
+  { value: "operating" as const, label: t("business.expenses.typeOperating") },
+]);
 
 const maxDate = new Date();
 const minDate = new Date(2000, 0, 1);
@@ -728,18 +783,33 @@ const categoryOptions = computed(() =>
   })),
 );
 
-const accountOptions = computed(() => [
-  {
-    value: "global" as AccountId,
-    label: t("accounts.globalEveryday"),
-    hint: "Everyday capital & weekly limit",
-  },
-  {
-    value: "nz" as AccountId,
-    label: t("accounts.nzSavings"),
-    hint: t("accounts.salarySavings"),
-  },
-]);
+const accountOptions = computed(() => {
+  if (store.isBusinessMode) {
+    return store.activeAccountsList.map((acc) => ({
+      value: acc.id as AccountId,
+      label: acc.name,
+      hint: acc.kind.toUpperCase(),
+    }));
+  }
+  return [
+    {
+      value: "global" as AccountId,
+      label: t("accounts.globalEveryday"),
+      hint: "Everyday capital & weekly limit",
+    },
+    {
+      value: "nz" as AccountId,
+      label: t("accounts.nzSavings"),
+      hint: t("accounts.salarySavings"),
+    },
+  ];
+});
+
+function accountLabelFor(id: AccountId): string {
+  const match = accountOptions.value.find((opt) => opt.value === id);
+  if (match) return match.label;
+  return id === "nz" ? t("accounts.nzSavings") : t("accounts.globalEveryday");
+}
 
 const lines = ref<ItemInput[]>(
   (source?.items ?? []).map((item) => ({
@@ -964,6 +1034,12 @@ async function submit() {
         amount,
         items,
         adjustment: change,
+        ...(store.isBusinessMode
+          ? {
+              expenseType: expenseType.value,
+              affectsStock: Boolean(items.length && affectsStock.value),
+            }
+          : {}),
       },
       props.expense,
     );
