@@ -164,12 +164,14 @@ export const adminAssignUserToStore = onCall(
       batch.set(
         db.collection("users").doc(fbUser.uid),
         {
-          [`memberships.${workspaceId}`]: {
-            workspaceId,
-            workspaceName: String(ws.name ?? "Store"),
-            mode: String(ws.mode ?? "business"),
-            role,
-            lifecycleStatus: String(ws.lifecycleStatus ?? "active"),
+          memberships: {
+            [workspaceId]: {
+              workspaceId,
+              workspaceName: String(ws.name ?? "Store"),
+              mode: String(ws.mode ?? "business"),
+              role,
+              lifecycleStatus: String(ws.lifecycleStatus ?? "active"),
+            },
           },
           lastLoginAt: now,
         },

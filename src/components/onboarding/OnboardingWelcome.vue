@@ -101,6 +101,20 @@
         </div>
 
         <Button
+          v-if="auth.isAuthenticated && workspace.hasPersonalWorkspace"
+          type="button"
+          severity="secondary"
+          variant="outlined"
+          class="w-full inline-flex items-center justify-center gap-2 min-h-12"
+          data-testid="onboarding-open-personal"
+          @click="openExistingPersonalProject"
+        >
+          <span>{{ t("workspace.openPersonalProject") }}</span>
+          <ArrowRight :size="17" />
+        </Button>
+
+        <Button
+          v-else
           type="button"
           severity="primary"
           class="w-full inline-flex items-center justify-center gap-2 min-h-12"
@@ -197,7 +211,13 @@
           data-testid="onboarding-start-business"
           @click="emit('chooseBusiness')"
         >
-          <span>{{ t("onboarding.businessCta") }}</span>
+          <span>
+            {{
+              auth.isAuthenticated && workspace.hasBusinessWorkspace
+                ? t("workspace.createAnotherBusinessProject")
+                : t("onboarding.businessCta")
+            }}
+          </span>
           <ArrowRight :size="17" />
         </Button>
       </article>
@@ -337,6 +357,16 @@ const whatsappUrl = computed(() =>
     topic: "Business Mode Access Request",
   }),
 );
+
+async function openExistingPersonalProject() {
+  const existing = workspace.personalWorkspace;
+  if (!existing) return;
+  const loaded = await workspace.selectWorkspace(existing.workspaceId);
+  if (loaded) {
+    store.hydrateFromCloudWorkspace(loaded);
+  }
+  await router.replace("/");
+}
 
 function triggerRestore() {
   if (!auth.isAuthenticated) {

@@ -22,14 +22,16 @@ import DocsSupport from "@/views/DocsSupport.vue";
 import AdminBackoffice from "@/views/AdminBackoffice.vue";
 import Onboarding from "@/views/Onboarding.vue";
 import { i18nPlugin } from "@/lib/i18n";
-import { isRouteAllowedInMode } from "@/lib/modes";
+import { isRouteAllowedInMode, normalizeRoutePath } from "@/lib/modes";
 import { canAccessRouteForRole } from "@/lib/saas-types";
 import { readData } from "@/lib/storage";
+import { useExpenses } from "@/stores/expenses";
 import { useWorkspace } from "@/stores/workspace";
 import "@/styles.css";
 import PrimeVue from "primevue/config";
 import ToastService from "primevue/toastservice";
 import ConfirmationService from "primevue/confirmationservice";
+import Tooltip from "primevue/tooltip";
 import { definePreset } from "@primeuix/themes";
 import Aura from "@primeuix/themes/aura";
 import { DrawerPreset } from "@/theme";
@@ -149,29 +151,42 @@ export const router = createRouter({
   ],
 });
 router.beforeEach((to) => {
+  const normalizedPath = normalizeRoutePath(to.path);
   const pinia = getActivePinia();
   if (pinia) {
     const workspace = useWorkspace(pinia);
-    if (to.path === "/admin") {
+    // Defer mode/role redirects while auth and workspace mode are still resolving;
+    // App.vue renders the loading screen and validates the route once resolved.
+    if (workspace.isResolvingWorkspace) {
+      return true;
+    }
+    if (normalizedPath === "/admin") {
       return workspace.isPlatformOwner ? true : { path: "/" };
     }
     if (
       workspace.activeWorkspace &&
       !canAccessRouteForRole(
-        to.path,
+        normalizedPath,
         workspace.activeRole,
         workspace.isPlatformOwner,
       )
     ) {
       return { path: "/" };
     }
-  } else if (to.path === "/admin") {
+    const expenses = useExpenses(pinia);
+    const activeMode = workspace.activeWorkspace?.mode ?? expenses.mode;
+    if (!isRouteAllowedInMode(normalizedPath, activeMode)) {
+      return { path: "/" };
+    }
+    return true;
+  }
+  if (normalizedPath === "/admin") {
     return true;
   }
   try {
     if (typeof localStorage !== "undefined") {
       const mode = readData(localStorage).profile?.mode ?? "personal";
-      if (!isRouteAllowedInMode(to.path, mode)) {
+      if (!isRouteAllowedInMode(normalizedPath, mode)) {
         return { path: "/" };
       }
     }
@@ -207,6 +222,7 @@ app.use(PrimeVue, {
 });
 app.use(ToastService);
 app.use(ConfirmationService);
+app.directive("tooltip", Tooltip);
 app.use(createPinia());
 app.use(router);
 app.use(i18nPlugin);

@@ -281,12 +281,14 @@ export const provisionBusinessWorkspace = onCall(
       {
         defaultWorkspaceId: workspaceId,
         ...(lifecycleStatus === "trial" ? { hasUsedBusinessTrial: true, firstTrialWorkspaceId: workspaceId } : {}),
-        [`memberships.${workspaceId}`]: {
-          workspaceId,
-          workspaceName,
-          mode: "business",
-          role: "store_owner",
-          lifecycleStatus,
+        memberships: {
+          [workspaceId]: {
+            workspaceId,
+            workspaceName,
+            mode: "business",
+            role: "store_owner",
+            lifecycleStatus,
+          },
         },
         lastLoginAt: now,
       },
@@ -464,12 +466,14 @@ export const adminCreateClientWorkspace = onCall(
       batch.set(
         db.collection("users").doc(ownerUid),
         {
-          [`memberships.${workspaceId}`]: {
-            workspaceId,
-            workspaceName: storeName,
-            mode: "business",
-            role: "store_owner",
-            lifecycleStatus,
+          memberships: {
+            [workspaceId]: {
+              workspaceId,
+              workspaceName: storeName,
+              mode: "business",
+              role: "store_owner",
+              lifecycleStatus,
+            },
           },
           lastLoginAt: now,
         },
@@ -565,7 +569,11 @@ export const adminTransferOwnership = onCall(
       batch.set(
         db.collection("users").doc(oldOwnerUid),
         {
-          [`memberships.${workspaceId}.role`]: "store_admin",
+          memberships: {
+            [workspaceId]: {
+              role: "store_admin",
+            },
+          },
         },
         { merge: true },
       );
@@ -587,12 +595,14 @@ export const adminTransferOwnership = onCall(
     batch.set(
       db.collection("users").doc(targetUser.uid),
       {
-        [`memberships.${workspaceId}`]: {
-          workspaceId,
-          workspaceName: String(ws.name ?? "Store"),
-          mode: String(ws.mode ?? "business"),
-          role: "store_owner",
-          lifecycleStatus: String(ws.lifecycleStatus ?? "active"),
+        memberships: {
+          [workspaceId]: {
+            workspaceId,
+            workspaceName: String(ws.name ?? "Store"),
+            mode: String(ws.mode ?? "business"),
+            role: "store_owner",
+            lifecycleStatus: String(ws.lifecycleStatus ?? "active"),
+          },
         },
       },
       { merge: true },

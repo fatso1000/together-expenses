@@ -1,11 +1,18 @@
 <template>
   <div
-    v-if="auth.status === 'loading'"
-    class="min-h-svh w-full flex items-center justify-center"
+    v-if="isAppLoading"
+    class="min-h-svh w-full flex flex-col items-center justify-center gap-4 px-6 text-center"
     :style="appBackgroundStyle"
+    role="status"
+    aria-live="polite"
     aria-busy="true"
+    data-testid="app-loading-screen"
   >
     <img src="/icon.svg" class="h-14 w-14 animate-pulse" alt="App Icon" />
+    <div class="inline-flex items-center gap-2 text-sm font-medium text-muted">
+      <Loader2 :size="16" class="animate-spin text-accent" />
+      <span>{{ t("common.loadingWorkspace") }}</span>
+    </div>
   </div>
   <template v-else>
     <RouterView v-if="route.path === '/onboarding'" />
@@ -58,6 +65,7 @@
                   />
                   <SidebarTrigger
                     v-if="!isMobile"
+                    v-tooltip.right="{ value: sidebarToggleLabel, showDelay: 250 }"
                     target="menu-demo"
                     variant="text"
                     severity="secondary"
@@ -158,6 +166,7 @@
           <div class="flex items-center gap-2 min-w-0">
             <SidebarTrigger
               v-if="isMobile"
+              v-tooltip.bottom="{ value: sidebarToggleLabel, showDelay: 250 }"
               target="menu-demo"
               variant="text"
               severity="secondary"
@@ -544,6 +553,7 @@ import {
   Users,
   BookOpen,
   Shield,
+  Loader2,
 } from "lucide-vue-next";
 import ExpenseForm from "@/components/ExpenseForm.vue";
 import SaleForm from "@/components/business/SaleForm.vue";
@@ -564,7 +574,12 @@ import { useWorkspace } from "@/stores/workspace";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { buildAppBackgroundStyle } from "@/lib/dashboard-layout";
 import { useI18n } from "@/lib/i18n";
-import type { ModeNavItem } from "@/lib/modes";
+import {
+  isRouteAllowedInMode,
+  normalizeRoutePath,
+  type ModeNavItem,
+} from "@/lib/modes";
+import { canAccessRouteForRole } from "@/lib/saas-types";
 import DatePicker from "primevue/datepicker";
 import Select from "primevue/select";
 import Button from "primevue/button";
@@ -596,6 +611,8 @@ const store = useExpenses();
 const auth = useAuth();
 const workspace = useWorkspace();
 const uiPrefs = useUiPreferences();
+
+const isAppLoading = computed(() => workspace.isResolvingWorkspace);
 
 async function exitImpersonationToAdmin() {
   workspace.exitImpersonation();
@@ -651,6 +668,7 @@ const isMobile = shallowRef(false);
 const open = shallowRef(true);
 const isSwipeDisabled = computed(
   () =>
+    isAppLoading.value ||
     route.path === "/onboarding" ||
     store.showOnboarding ||
     workspace.isHardBlocked ||
@@ -724,13 +742,41 @@ watchEffect(() => {
   }
 });
 
-const sidebarToggleLabel = computed(() =>
-  open.value ? t("nav.collapseSidebar") : t("nav.expandSidebar"),
-);
+const sidebarToggleLabel = computed(() => {
+  const shortcutHint = isMobile.value ? "" : " (⌘B / Ctrl+B)";
+  return (open.value ? t("nav.collapseSidebar") : t("nav.expandSidebar")) + shortcutHint;
+});
 let mql: MediaQueryList | null = null;
 let onMqlChange: ((event: MediaQueryListEvent) => void) | null = null;
 
+function handleGlobalKeydown(event: KeyboardEvent) {
+  // Toggle sidebar via Cmd+B (macOS) or Ctrl+B / Ctrl+\ / Cmd+\
+  const isBKey = event.key === "b" || event.key === "B" || event.code === "KeyB";
+  const isBackslashKey = event.key === "\\" || event.code === "Backslash";
+  const isModifierPressed = event.metaKey || event.ctrlKey;
+
+  if (isModifierPressed && !event.altKey && (isBKey || isBackslashKey)) {
+    const target = event.target as HTMLElement | null;
+    const isEditingText =
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable);
+    // Allow toggle even inside text fields when pressing Backslash or B with Cmd/Ctrl
+    if (isEditingText && isBKey && !event.metaKey) {
+      // In Windows/Linux inside text field, Ctrl+B might trigger bold in rich inputs,
+      // but only skip if contentEditable
+      if (target.isContentEditable) return;
+    }
+    event.preventDefault();
+    open.value = !open.value;
+  }
+}
+
 onMounted(() => {
+  if (typeof window !== "undefined") {
+    window.addEventListener("keydown", handleGlobalKeydown);
+  }
   if (store.pendingConnection) {
     if (store.showOnboarding && route.path !== "/onboarding") {
       void router.replace({ path: "/onboarding", query: { view: "connect" } });
@@ -750,6 +796,9 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (typeof window !== "undefined") {
+    window.removeEventListener("keydown", handleGlobalKeydown);
+  }
   if (mql && onMqlChange) {
     mql.removeEventListener("change", onMqlChange);
   }
@@ -824,6 +873,38 @@ const pageHeading = computed(() => {
   if (key) return t(key);
   return (route.meta.title as string) || t("nav.overview");
 });
+
+watch(
+  () => [
+    isAppLoading.value,
+    route.path,
+    workspace.activeWorkspace?.mode ?? store.mode,
+    workspace.activeRole,
+    workspace.isPlatformOwner,
+  ] as const,
+  ([resolving, path, activeMode, activeRole, isOwner]) => {
+    if (resolving) return;
+    const normalized = normalizeRoutePath(path);
+    if (normalized === "/") return;
+    if (normalized === "/admin") {
+      if (!isOwner) {
+        void router.replace("/");
+      }
+      return;
+    }
+    if (
+      workspace.activeWorkspace &&
+      !canAccessRouteForRole(normalized, activeRole, isOwner)
+    ) {
+      void router.replace("/");
+      return;
+    }
+    if (!isRouteAllowedInMode(normalized, activeMode)) {
+      void router.replace("/");
+    }
+  },
+  { immediate: true },
+);
 
 watch(
   () => route.path,

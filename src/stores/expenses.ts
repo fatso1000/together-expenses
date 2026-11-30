@@ -91,6 +91,7 @@ import { findProduct, productId } from "@/lib/products";
 import { itemsTotal } from "@/lib/purchases";
 import { rememberPurchase } from "@/lib/purchases";
 import {
+  applyOnboardingSetupToAppData,
   hasAppData,
   onboardingCompletedKey,
   shouldShowInitialOnboarding,
@@ -613,6 +614,7 @@ export const useExpenses = defineStore("expenses", () => {
         hydrateFromCloudWorkspace(loaded);
       }
     },
+    { immediate: true, flush: "sync" },
   );
 
   let writes: Promise<void> = Promise.resolve();
@@ -790,131 +792,48 @@ export const useExpenses = defineStore("expenses", () => {
   ): Promise<{ syncEnabled: boolean; syncKey: string }> {
     const now = Date.now();
     const targetMode: AppMode = payload.mode ?? payload.profile?.mode ?? "personal";
+    const creatingAdditionalCloudWorkspace =
+      auth.isAuthenticated &&
+      (Boolean(workspace.activeWorkspace) || Boolean(payload.createNewWorkspace));
+
+    if (creatingAdditionalCloudWorkspace) {
+      if (auth.needsEmailVerification) {
+        throw new Error(
+          "Verify your email address before creating a new project.",
+        );
+      }
+      const nextData = parseBackup(
+        JSON.stringify(
+          applyOnboardingSetupToAppData(emptyData(targetMode), payload, now),
+        ),
+      );
+
+      await workspace.createNewWorkspaceFromData({
+        initialData: nextData,
+        businessSize: payload.businessSize ?? nextData.profile?.businessSize,
+        planId: payload.billingPlanId,
+        billingInterval: payload.billingInterval,
+        billingEmail: payload.billingEmail,
+        trialTermsAccepted: payload.trialTermsAccepted,
+      });
+
+      if (payload.ollama && isLocalDesktopApp()) {
+        setOllamaHost(payload.ollama.host);
+        setOllamaModel(payload.ollama.model);
+      }
+
+      hydrateFromCloudWorkspace(nextData);
+      markOnboardingCompleted();
+      onboardingPending.value = false;
+      message.value = t("workspace.projectCreatedToast");
+      return {
+        syncEnabled: false,
+        syncKey: "",
+      };
+    }
 
     await change((current) => {
-      if (targetMode === "business" && payload.loadBusinessDemo) {
-        const demo = createNzBusinessDemoData(
-          payload.profile?.name?.trim() || "Kauri Corner Café",
-        );
-        Object.assign(current, demo);
-        return;
-      }
-
-      current.profile = payload.profile
-        ? {
-            ...payload.profile,
-            mode: targetMode,
-            createdAt: payload.profile.createdAt ?? now,
-            updatedAt: now,
-          }
-        : {
-            ...defaultProfile(targetMode),
-            createdAt: now,
-            updatedAt: now,
-          };
-
-      if (payload.accountsList && payload.accountsList.length > 0) {
-        current.accountsList = payload.accountsList.map((acc) => ({
-          ...acc,
-          createdAt: acc.createdAt || now,
-          updatedAt: now,
-        }));
-      } else {
-        current.accountsList = defaultAccountsForMode(
-          targetMode,
-          payload.accounts,
-        );
-      }
-
-      if (targetMode === "personal") {
-        current.accounts = {
-          globalInitialNZD: payload.accounts.globalInitialNZD,
-          nzInitialNZD: payload.accounts.nzInitialNZD,
-          ...(payload.accounts.globalInitialUSD !== undefined
-            ? { globalInitialUSD: payload.accounts.globalInitialUSD }
-            : {}),
-          ...(payload.accounts.globalManualNZD !== undefined
-            ? { globalManualNZD: payload.accounts.globalManualNZD }
-            : {}),
-          updatedAt: now,
-        };
-        current.salary = {
-          weeklyAverageNZD: payload.weeklySalaryNZD,
-          payDayOfWeek: payload.payDayOfWeek,
-          ...(payload.payDate ? { payDate: payload.payDate } : {}),
-          updatedAt: now,
-        };
-        current.weeklyLimit = payload.weeklyLimit;
-        current.categoryLimits = payload.categoryLimits.map((limit) => ({
-          category: limit.category.trim(),
-          amount: limit.amount,
-        }));
-        if (payload.allocationPlan) {
-          current.allocationPlan = {
-            ...payload.allocationPlan,
-            updatedAt: now,
-          };
-        }
-        if (payload.initialGoal) {
-          current.goals = [
-            ...(current.goals ?? []),
-            {
-              ...payload.initialGoal,
-              id: payload.initialGoal.id || crypto.randomUUID(),
-              createdAt: payload.initialGoal.createdAt || now,
-              updatedAt: now,
-            },
-          ];
-        }
-      } else {
-        // Business mode: add starter catalog items if provided
-        if (payload.starterProducts && payload.starterProducts.length > 0) {
-          const existingIds = new Set(current.products.map((p) => p.id));
-          for (const product of payload.starterProducts) {
-            const id = product.id || productId(product.title);
-            if (!product.title.trim() || existingIds.has(id)) continue;
-            existingIds.add(id);
-            current.products.push({
-              ...product,
-              id,
-              title: product.title.trim(),
-              aliases: product.aliases ?? [],
-            });
-          }
-        }
-      }
-
-      if (payload.customCategories.length > 0) {
-        const existingCustom = current.customCategories ?? [];
-        const seenNames = new Set(
-          existingCustom.map((cat) => cat.name.toLowerCase()),
-        );
-        const mergedCustom = [...existingCustom];
-        for (const cat of payload.customCategories) {
-          const trimmedName = cat.name.trim();
-          if (!trimmedName || seenNames.has(trimmedName.toLowerCase())) continue;
-          seenNames.add(trimmedName.toLowerCase());
-          mergedCustom.push({
-            id: cat.id || crypto.randomUUID(),
-            name: trimmedName,
-            icon: cat.icon,
-            color: cat.color,
-          });
-        }
-        current.customCategories = mergedCustom;
-      }
-
-      if (payload.frequentPayments.length > 0) {
-        const existingPayments = current.frequentPayments ?? [];
-        const newPayments = payload.frequentPayments.map((payment) => ({
-          ...payment,
-          id: payment.id || crypto.randomUUID(),
-          name: payment.name.trim(),
-          createdAt: payment.createdAt || now,
-          updatedAt: now,
-        }));
-        current.frequentPayments = [...existingPayments, ...newPayments];
-      }
+      applyOnboardingSetupToAppData(current, payload, now);
     });
 
     if (payload.ollama && isLocalDesktopApp()) {

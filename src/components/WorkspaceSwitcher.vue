@@ -32,6 +32,46 @@
       <span class="truncate">{{ t("workspace.saveToCloud") }}</span>
     </Button>
 
+    <!-- Create Additional Personal (if not created) or Business Project -->
+    <div
+      v-if="
+        expanded &&
+        (workspace.canCreatePersonalWorkspace || workspace.canCreateBusinessWorkspace)
+      "
+      class="space-y-1.5"
+    >
+      <Button
+        v-if="workspace.canCreatePersonalWorkspace"
+        type="button"
+        severity="secondary"
+        variant="outlined"
+        size="small"
+        class="w-full! justify-start! gap-2! text-xs!"
+        @click="openCreateProject('personal')"
+      >
+        <Plus :size="15" class="shrink-0 text-accent" />
+        <span class="truncate">{{ t("workspace.createPersonalProject") }}</span>
+      </Button>
+      <Button
+        v-if="workspace.canCreateBusinessWorkspace"
+        type="button"
+        severity="secondary"
+        variant="outlined"
+        size="small"
+        class="w-full! justify-start! gap-2! text-xs!"
+        @click="openCreateProject('business')"
+      >
+        <Plus :size="15" class="shrink-0 text-accent" />
+        <span class="truncate">
+          {{
+            workspace.hasBusinessWorkspace
+              ? t("workspace.createAnotherBusinessProject")
+              : t("workspace.createBusinessProject")
+          }}
+        </span>
+      </Button>
+    </div>
+
     <!-- Pending Incoming Store Invitations -->
     <div
       v-if="expanded && workspace.incomingInvites.length > 0"
@@ -83,8 +123,8 @@
 
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
-import { RouterLink } from "vue-router";
-import { CloudUpload, Shield } from "lucide-vue-next";
+import { RouterLink, useRouter } from "vue-router";
+import { CloudUpload, Plus, Shield } from "lucide-vue-next";
 import Button from "primevue/button";
 import Select from "primevue/select";
 import { useAuth } from "@/stores/auth";
@@ -100,6 +140,7 @@ defineProps<{
 const auth = useAuth();
 const workspace = useWorkspace();
 const store = useExpenses();
+const router = useRouter();
 const { t } = useI18n();
 
 const creating = shallowRef(false);
@@ -107,9 +148,19 @@ const creating = shallowRef(false);
 const workspaceOptions = computed(() =>
   workspace.memberships.map((m) => ({
     value: m.workspaceId,
-    label: `${m.workspaceName} (${m.role.replace("_", " ")})`,
+    label:
+      m.mode === "personal"
+        ? `${m.workspaceName} (${t("workspace.personalBadge")})`
+        : `${m.workspaceName} (${m.role.replace("_", " ")})`,
   })),
 );
+
+async function openCreateProject(mode: "personal" | "business") {
+  await router.push({
+    path: "/onboarding",
+    query: { mode, action: "new-project" },
+  });
+}
 
 async function handleSwitch(nextId: string) {
   if (!nextId || nextId === workspace.activeWorkspace?.id) return;

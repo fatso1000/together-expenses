@@ -439,7 +439,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { Pencil, PieChart, Plus, Target, Trash2, TrendingUp } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
@@ -473,6 +473,16 @@ const spendingPctText = shallowRef(String(store.allocationPlan.spendingPercent))
 const savingsPctText = shallowRef(String(store.allocationPlan.savingsPercent));
 const investPctText = shallowRef(String(store.allocationPlan.investPercent));
 const savingPlan = shallowRef(false);
+
+watch(
+  () => store.allocationPlan,
+  (next) => {
+    billsPctText.value = String(next.billsPercent);
+    spendingPctText.value = String(next.spendingPercent);
+    savingsPctText.value = String(next.savingsPercent);
+    investPctText.value = String(next.investPercent);
+  },
+);
 
 function toPct(value: string): number {
   const num = Number.parseInt(value.replace(/[^\d]/g, ""), 10);

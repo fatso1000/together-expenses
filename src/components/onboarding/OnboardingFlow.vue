@@ -70,7 +70,7 @@
         </Button>
 
         <Button
-          v-else-if="viewMode !== 'sync-ready'"
+          v-else-if="viewMode !== 'sync-ready' && !isNewProjectFlow"
           type="button"
           severity="secondary"
           variant="text"
@@ -395,6 +395,7 @@ import {
 import type { AppMode } from "@/lib/types";
 import { useAuth } from "@/stores/auth";
 import { useExpenses } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { buildPrivateSyncLink } from "@/lib/sync-link";
 import { useI18n } from "@/lib/i18n";
 
@@ -404,12 +405,15 @@ defineProps<{
 
 const auth = useAuth();
 const store = useExpenses();
+const workspace = useWorkspace();
 const route = useRoute();
 const router = useRouter();
 const { t, locale, toggleLocale } = useI18n();
 const setup = useOnboardingSetup();
 
 type ViewMode = "welcome" | "connect" | "setup" | "sync-ready";
+
+const isNewProjectFlow = computed(() => route.query.action === "new-project");
 
 const viewMode = shallowRef<ViewMode>(
   auth.isAuthenticated &&
@@ -422,13 +426,46 @@ const pendingConnect = shallowRef(false);
 const createdSyncKey = shallowRef("");
 const linkCopied = shallowRef(false);
 
-onMounted(() => {
-  if (route.query.view === "connect" && !auth.isAuthenticated) {
-    pendingConnect.value = true;
-  } else if (route.query.mode === "personal" || route.query.mode === "business") {
-    requestModeSetup(route.query.mode);
+async function syncFromRouteQuery() {
+  if (route.query.view === "connect") {
+    if (!auth.isAuthenticated) {
+      pendingConnect.value = true;
+    } else {
+      viewMode.value = "connect";
+    }
+    return;
   }
+  const requestedMode = route.query.mode;
+  if (requestedMode === "personal" || requestedMode === "business") {
+    if (
+      requestedMode === "personal" &&
+      auth.isAuthenticated &&
+      workspace.hasPersonalWorkspace &&
+      workspace.personalWorkspace
+    ) {
+      const loaded = await workspace.selectWorkspace(
+        workspace.personalWorkspace.workspaceId,
+      );
+      if (loaded) {
+        store.hydrateFromCloudWorkspace(loaded);
+      }
+      await router.replace("/");
+      return;
+    }
+    requestModeSetup(requestedMode);
+  }
+}
+
+onMounted(() => {
+  void syncFromRouteQuery();
 });
+
+watch(
+  () => [route.query.mode, route.query.action, route.query.view] as const,
+  () => {
+    void syncFromRouteQuery();
+  },
+);
 
 function goHome() {
   void router.push("/");
@@ -457,6 +494,13 @@ function requestModeSetup(mode: AppMode) {
   if (!auth.isAuthenticated) {
     pendingMode.value = mode;
     pendingConnect.value = false;
+    // Preserve chosen mode across auth & workspace resolution loading screens
+    if (route.query.mode !== mode) {
+      void router.replace({
+        path: "/onboarding",
+        query: { ...route.query, mode },
+      });
+    }
     auth.openAuthModal("signup");
     return;
   }
@@ -467,6 +511,12 @@ function requestConnect() {
   if (!auth.isAuthenticated) {
     pendingConnect.value = true;
     pendingMode.value = null;
+    if (route.query.view !== "connect") {
+      void router.replace({
+        path: "/onboarding",
+        query: { ...route.query, view: "connect" },
+      });
+    }
     auth.openAuthModal("signin");
     return;
   }
@@ -520,6 +570,10 @@ function stepLabel(stepId: OnboardingStepId): string {
 
 function handleBack() {
   if (setup.isFirstStep.value) {
+    if (isNewProjectFlow.value) {
+      void router.push("/");
+      return;
+    }
     viewMode.value = "welcome";
     return;
   }
@@ -532,7 +586,9 @@ function onDatabaseConnected() {
 }
 
 async function handleFinish() {
-  const result = await setup.submitSetup();
+  const result = await setup.submitSetup({
+    createNewWorkspace: isNewProjectFlow.value,
+  });
   if (!result) return;
   if (result.syncEnabled && result.syncKey) {
     createdSyncKey.value = result.syncKey;

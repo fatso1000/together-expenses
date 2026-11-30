@@ -33,6 +33,7 @@ import {
   getPlanForBusinessSize,
   type BillingInterval,
 } from "@/lib/saas-types";
+import { useAuth } from "@/stores/auth";
 import { useWorkspace } from "@/stores/workspace";
 import { DEFAULT_REGION_CODE, type RegionCode } from "@/lib/regions";
 import { getBusinessTypePreset } from "@/lib/modes";
@@ -87,6 +88,7 @@ function safeParseCents(value: string): number {
 export function useOnboardingSetup() {
   const store = useExpenses();
   const workspace = useWorkspace();
+  const auth = useAuth();
 
   const selectedMode = shallowRef<AppMode>("personal");
   const currentStepIndex = shallowRef(0);
@@ -142,7 +144,7 @@ export function useOnboardingSetup() {
     loadBusinessDemo: false,
     billingPlanId: "small-shop",
     billingInterval: "month" as BillingInterval,
-    billingEmail: "",
+    billingEmail: auth.user.email ?? "",
     trialTermsAccepted: false,
   });
 
@@ -417,7 +419,9 @@ export function useOnboardingSetup() {
     currentStepIndex.value = index;
   }
 
-  async function submitSetup(): Promise<{
+  async function submitSetup(options?: {
+    createNewWorkspace?: boolean;
+  }): Promise<{
     syncEnabled: boolean;
     syncKey: string;
   } | null> {
@@ -425,6 +429,7 @@ export function useOnboardingSetup() {
     submitError.value = "";
     try {
       const now = Date.now();
+      const createNewWorkspace = Boolean(options?.createNewWorkspace);
 
       if (selectedMode.value === "business") {
         if (!workspace.isPlatformOwner && !businessForm.trialTermsAccepted) {
@@ -510,6 +515,7 @@ export function useOnboardingSetup() {
           billingInterval: businessForm.billingInterval,
           billingEmail: businessForm.billingEmail.trim() || undefined,
           trialTermsAccepted: businessForm.trialTermsAccepted,
+          createNewWorkspace,
           ...(isDesktop
             ? {
                 ollama: {
@@ -582,6 +588,7 @@ export function useOnboardingSetup() {
         frequentPayments: [...frequentPayments.value],
         allocationPlan: selectedAllocationPlan.value,
         ...(initialGoal ? { initialGoal } : {}),
+        createNewWorkspace,
         ...(isDesktop
           ? {
               ollama: {

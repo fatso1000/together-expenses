@@ -113,6 +113,32 @@ export async function savePlatformConfig(
   );
 }
 
+function normalizeUserMemberships(
+  raw: Record<string, unknown>,
+): Record<string, UserMembershipSummary> {
+  const result: Record<string, UserMembershipSummary> = {};
+  const nested = raw.memberships;
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    for (const [id, entry] of Object.entries(nested as Record<string, unknown>)) {
+      if (entry && typeof entry === "object") {
+        result[id] = entry as UserMembershipSummary;
+      }
+    }
+  }
+  // Recover any legacy entries written as literal top-level "memberships.<id>" fields
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key.startsWith("memberships.") || !value || typeof value !== "object") {
+      continue;
+    }
+    const workspaceId = key.slice("memberships.".length);
+    if (!workspaceId || workspaceId.includes(".")) continue;
+    if (!result[workspaceId]) {
+      result[workspaceId] = value as UserMembershipSummary;
+    }
+  }
+  return result;
+}
+
 export async function upsertUserProfile(
   params: {
     uid: string;
@@ -127,7 +153,9 @@ export async function upsertUserProfile(
   const snap = await getDoc(ref);
   const now = Date.now();
   if (snap.exists()) {
-    const existing = snap.data() as UserProfileDocument;
+    const raw = snap.data() as Record<string, unknown>;
+    const existing = raw as unknown as UserProfileDocument;
+    const memberships = normalizeUserMemberships(raw);
     const updated: UserProfileDocument = {
       ...existing,
       email: params.email || existing.email,
@@ -137,14 +165,17 @@ export async function upsertUserProfile(
         params.platformRole === "platform_owner"
           ? "platform_owner"
           : existing.platformRole ?? "user",
+      memberships,
       lastLoginAt: now,
     };
+    const hasLegacyKeys = Object.keys(raw).some((k) => k.startsWith("memberships."));
     await setDoc(
       ref,
       {
         email: updated.email,
         displayName: updated.displayName,
         emailVerified: updated.emailVerified,
+        ...(hasLegacyKeys ? { memberships } : {}),
         lastLoginAt: now,
       },
       { merge: true },
@@ -326,7 +357,9 @@ export async function createCloudWorkspace(
     doc(firestore, "users", params.ownerUid),
     {
       defaultWorkspaceId: workspaceId,
-      [`memberships.${workspaceId}`]: membershipSummary,
+      memberships: {
+        [workspaceId]: membershipSummary,
+      },
       lastLoginAt: now,
     },
     { merge: true },
@@ -968,12 +1001,14 @@ export async function acceptWorkspaceInvite(
   batch.set(
     doc(firestore, "users", params.uid),
     {
-      [`memberships.${params.invite.workspaceId}`]: {
-        workspaceId: params.invite.workspaceId,
-        workspaceName: params.invite.workspaceName,
-        mode: "business",
-        role: params.invite.role,
-        lifecycleStatus: "active",
+      memberships: {
+        [params.invite.workspaceId]: {
+          workspaceId: params.invite.workspaceId,
+          workspaceName: params.invite.workspaceName,
+          mode: "business",
+          role: params.invite.role,
+          lifecycleStatus: "active",
+        },
       },
       lastLoginAt: now,
     },

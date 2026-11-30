@@ -75,6 +75,7 @@ import type { AppData, AppMode, BusinessSize } from "@/lib/types";
 import type { Unsubscribe } from "firebase/firestore";
 import { today } from "@/lib/finance";
 import { setManagedAiRuntimeContext } from "@/lib/ai-provider";
+import { defaultProfile } from "@/lib/storage";
 
 const ACTIVE_WORKSPACE_KEY = "together-active-workspace-id";
 
@@ -105,6 +106,8 @@ export const useWorkspace = defineStore("workspace", () => {
   const supportTickets = ref<SupportTicket[]>([]);
 
   const loading = shallowRef(false);
+  const bootstrappedUid = shallowRef<string | null>(null);
+  const switchingWorkspace = shallowRef(false);
   const busy = shallowRef(false);
   const error = shallowRef("");
   const lastLoadedAppData = ref<AppData | null>(null);
@@ -137,6 +140,27 @@ export const useWorkspace = defineStore("workspace", () => {
   const memberships = computed<UserMembershipSummary[]>(() =>
     Object.values(userProfile.value?.memberships ?? {}),
   );
+
+  const personalWorkspace = computed<UserMembershipSummary | null>(
+    () => memberships.value.find((m) => m.mode === "personal") ?? null,
+  );
+
+  const hasPersonalWorkspace = computed<boolean>(() =>
+    Boolean(personalWorkspace.value),
+  );
+
+  const hasBusinessWorkspace = computed<boolean>(() =>
+    memberships.value.some((m) => m.mode === "business"),
+  );
+
+  const isResolvingWorkspace = computed<boolean>(() => {
+    if (auth.status === "loading") return true;
+    if (auth.isAuthenticated && bootstrappedUid.value !== auth.user.uid) {
+      return true;
+    }
+    if (switchingWorkspace.value) return true;
+    return false;
+  });
 
   const isPlatformOwner = computed(
     () =>
@@ -171,6 +195,20 @@ export const useWorkspace = defineStore("workspace", () => {
 
   const businessModePolicy = computed<BusinessModePolicy>(
     () => platformConfig.value.businessModePolicy ?? "open",
+  );
+
+  const canCreatePersonalWorkspace = computed<boolean>(
+    () =>
+      auth.isAuthenticated &&
+      !auth.needsEmailVerification &&
+      !hasPersonalWorkspace.value,
+  );
+
+  const canCreateBusinessWorkspace = computed<boolean>(
+    () =>
+      auth.isAuthenticated &&
+      !auth.needsEmailVerification &&
+      (isPlatformOwner.value || businessModePolicy.value !== "disabled"),
   );
 
   const enabledPricingPlans = computed<BillingPlan[]>(() =>
@@ -282,28 +320,55 @@ export const useWorkspace = defineStore("workspace", () => {
     platformConfig.value = await loadPlatformConfig();
   }
 
+  function alignAppDataWithWorkspace(appData: AppData, ws: WorkspaceDocument): AppData {
+    const existingProfile = appData.profile ?? defaultProfile(ws.mode);
+    return {
+      ...appData,
+      profile: {
+        ...existingProfile,
+        mode: ws.mode,
+        name: existingProfile.name?.trim() || ws.name,
+        regionCode: existingProfile.regionCode ?? ws.regionCode,
+        baseCurrency: existingProfile.baseCurrency ?? ws.baseCurrency,
+        ...(ws.businessType && !existingProfile.businessType
+          ? { businessType: ws.businessType }
+          : {}),
+        ...(ws.businessSize && !existingProfile.businessSize
+          ? { businessSize: ws.businessSize }
+          : {}),
+      },
+    };
+  }
+
   async function bootstrapForAuthenticatedUser() {
     if (!auth.isAuthenticated) {
+      bootstrappedUid.value = null;
+      switchingWorkspace.value = false;
       userProfile.value = null;
       activeWorkspace.value = null;
+      lastLoadedAppData.value = null;
       members.value = [];
       invites.value = [];
+      incomingInvites.value = [];
       invoices.value = [];
       auditLogs.value = [];
+      currentMonthAiUsage.value = null;
       impersonation.value = null;
       return;
     }
+    const targetUid = auth.user.uid;
     loading.value = true;
     error.value = "";
     try {
       await initPlatformConfig();
       const profile = await upsertUserProfile({
-        uid: auth.user.uid,
+        uid: targetUid,
         email: auth.user.email ?? "",
         displayName: auth.user.displayName ?? "",
         emailVerified: auth.user.emailVerified,
         platformRole: auth.user.platformRole,
       });
+      if (!auth.isAuthenticated || auth.user.uid !== targetUid) return;
       userProfile.value = profile;
 
       const savedId =
@@ -317,7 +382,10 @@ export const useWorkspace = defineStore("workspace", () => {
         null;
 
       if (targetId) {
-        await selectWorkspace(targetId);
+        await selectWorkspace(targetId, { trackSwitching: false });
+      } else {
+        activeWorkspace.value = null;
+        lastLoadedAppData.value = null;
       }
       if (auth.user.email && auth.user.emailVerified) {
         incomingInvites.value = await findPendingInvitesForEmail(auth.user.email).catch(
@@ -331,23 +399,28 @@ export const useWorkspace = defineStore("workspace", () => {
         reason instanceof Error ? reason.message : "Failed to load workspace.";
     } finally {
       loading.value = false;
+      if (auth.isAuthenticated && auth.user.uid === targetUid) {
+        bootstrappedUid.value = targetUid;
+      }
     }
   }
 
   async function selectWorkspace(
     workspaceId: string,
+    options?: { trackSwitching?: boolean },
   ): Promise<AppData | null> {
+    const shouldTrackSwitch =
+      options?.trackSwitching ??
+      (auth.isAuthenticated && bootstrappedUid.value === auth.user.uid);
     loading.value = true;
+    if (shouldTrackSwitch) {
+      switchingWorkspace.value = true;
+    }
     error.value = "";
     try {
       const ws = await fetchWorkspaceDoc(workspaceId);
       if (!ws) {
         throw new Error("Workspace not found or access denied.");
-      }
-      activeWorkspace.value = ws;
-      attachWorkspaceListener(workspaceId);
-      if (typeof localStorage !== "undefined" && !impersonation.value) {
-        localStorage.setItem(ACTIVE_WORKSPACE_KEY, workspaceId);
       }
       const currentMonth = today().slice(0, 7);
       const [wsMembers, wsInvites, wsInvoices, wsAudit, wsAiUsage, appData] =
@@ -359,19 +432,51 @@ export const useWorkspace = defineStore("workspace", () => {
           fetchWorkspaceAiUsage(workspaceId, currentMonth).catch(() => null),
           loadWorkspaceAppData(workspaceId),
         ]);
+      const alignedAppData = alignAppDataWithWorkspace(appData, ws);
+      activeWorkspace.value = ws;
+      attachWorkspaceListener(workspaceId);
+      if (typeof localStorage !== "undefined" && !impersonation.value) {
+        localStorage.setItem(ACTIVE_WORKSPACE_KEY, workspaceId);
+      }
+      if (
+        !impersonation.value &&
+        userProfile.value &&
+        !userProfile.value.memberships?.[ws.id]
+      ) {
+        const ownMember = wsMembers.find((m) => m.uid === auth.user.uid);
+        const resolvedRole: StoreRole =
+          ownMember?.role ??
+          (ws.ownerUid === auth.user.uid ? "store_owner" : "viewer");
+        userProfile.value = {
+          ...userProfile.value,
+          memberships: {
+            ...userProfile.value.memberships,
+            [ws.id]: {
+              workspaceId: ws.id,
+              workspaceName: ws.name,
+              mode: ws.mode,
+              role: resolvedRole,
+              lifecycleStatus: ws.lifecycleStatus,
+            },
+          },
+        };
+      }
       members.value = wsMembers;
       invites.value = wsInvites;
       invoices.value = wsInvoices;
       auditLogs.value = wsAudit;
       currentMonthAiUsage.value = wsAiUsage;
-      lastLoadedAppData.value = appData;
-      return appData;
+      lastLoadedAppData.value = alignedAppData;
+      return alignedAppData;
     } catch (reason) {
       error.value =
         reason instanceof Error ? reason.message : "Could not open workspace.";
       return null;
     } finally {
       loading.value = false;
+      if (shouldTrackSwitch) {
+        switchingWorkspace.value = false;
+      }
     }
   }
 
@@ -390,6 +495,11 @@ export const useWorkspace = defineStore("workspace", () => {
       throw new Error("Verify your email address before creating a cloud workspace.");
     }
     const mode = params.initialData.profile?.mode ?? "personal";
+    if (mode === "personal" && hasPersonalWorkspace.value) {
+      throw new Error(
+        "You already have a personal project. Switch to it from the account menu.",
+      );
+    }
     const plan =
       platformConfig.value.pricingPlans.find((p) => p.id === params.planId) ??
       (mode === "business"
@@ -457,25 +567,56 @@ export const useWorkspace = defineStore("workspace", () => {
       });
     }
 
+    const membershipEntry: UserMembershipSummary = {
+      workspaceId: created.id,
+      workspaceName: created.name,
+      mode: created.mode,
+      role: "store_owner",
+      lifecycleStatus: created.lifecycleStatus,
+    };
     if (userProfile.value) {
       userProfile.value = {
         ...userProfile.value,
         defaultWorkspaceId: created.id,
         memberships: {
           ...userProfile.value.memberships,
-          [created.id]: {
-            workspaceId: created.id,
-            workspaceName: created.name,
-            mode: created.mode,
-            role: "store_owner",
-            lifecycleStatus: created.lifecycleStatus,
-          },
+          [created.id]: membershipEntry,
         },
       };
+    } else {
+      userProfile.value = {
+        uid: auth.user.uid,
+        email: auth.user.email ?? "",
+        displayName: auth.user.displayName ?? "",
+        emailVerified: auth.user.emailVerified,
+        platformRole: auth.user.platformRole,
+        defaultWorkspaceId: created.id,
+        memberships: {
+          [created.id]: membershipEntry,
+        },
+        createdAt: created.createdAt,
+        lastLoginAt: created.updatedAt,
+      };
     }
+    const alignedInitialData = alignAppDataWithWorkspace(params.initialData, created);
     activeWorkspace.value = created;
+    members.value = [
+      {
+        uid: auth.user.uid,
+        email: auth.user.email ?? "",
+        displayName: auth.user.displayName || auth.user.email || "Owner",
+        role: "store_owner",
+        status: "active",
+        joinedAt: created.createdAt,
+        updatedAt: created.updatedAt,
+      },
+    ];
+    invites.value = [];
+    invoices.value = [];
+    auditLogs.value = [];
+    currentMonthAiUsage.value = null;
     attachWorkspaceListener(created.id);
-    lastLoadedAppData.value = params.initialData;
+    lastLoadedAppData.value = alignedInitialData;
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(ACTIVE_WORKSPACE_KEY, created.id);
     }
@@ -1256,8 +1397,17 @@ export const useWorkspace = defineStore("workspace", () => {
         void bootstrapForAuthenticatedUser();
       } else {
         detachWorkspaceListener();
+        bootstrappedUid.value = null;
+        switchingWorkspace.value = false;
         userProfile.value = null;
         activeWorkspace.value = null;
+        lastLoadedAppData.value = null;
+        members.value = [];
+        invites.value = [];
+        incomingInvites.value = [];
+        invoices.value = [];
+        auditLogs.value = [];
+        currentMonthAiUsage.value = null;
         impersonation.value = null;
         void initPlatformConfig();
       }
@@ -1269,6 +1419,12 @@ export const useWorkspace = defineStore("workspace", () => {
     platformConfig,
     userProfile,
     memberships,
+    personalWorkspace,
+    hasPersonalWorkspace,
+    hasBusinessWorkspace,
+    canCreatePersonalWorkspace,
+    canCreateBusinessWorkspace,
+    isResolvingWorkspace,
     activeWorkspace,
     activeRole,
     isPlatformOwner,

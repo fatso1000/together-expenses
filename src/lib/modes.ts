@@ -340,9 +340,18 @@ export function getModeConfig(mode: AppMode): ModeConfig {
   return MODE_CONFIG[mode] ?? MODE_CONFIG.personal;
 }
 
+export function normalizeRoutePath(path: string): string {
+  if (!path) return "/";
+  const trimmed = path.trim();
+  if (trimmed.length > 1) {
+    return trimmed.replace(/\/+$/, "") || "/";
+  }
+  return trimmed;
+}
+
 export function isRouteAllowedInMode(path: string, mode: AppMode): boolean {
   const config = getModeConfig(mode);
-  return config.allowedRoutes.includes(path);
+  return config.allowedRoutes.includes(normalizeRoutePath(path));
 }
 
 export function getBusinessTypePreset(type?: BusinessType): BusinessTypePreset {

@@ -39,12 +39,14 @@ export const onWorkspaceUpdated = onDocumentUpdated(
       batch.set(
         db.collection("users").doc(uid),
         {
-          [`memberships.${workspaceId}`]: {
-            workspaceId,
-            workspaceName: String(after.name ?? "Workspace"),
-            mode: String(after.mode ?? "business"),
-            role: String(m.role ?? "staff"),
-            lifecycleStatus: String(after.lifecycleStatus ?? "active"),
+          memberships: {
+            [workspaceId]: {
+              workspaceId,
+              workspaceName: String(after.name ?? "Workspace"),
+              mode: String(after.mode ?? "business"),
+              role: String(m.role ?? "staff"),
+              lifecycleStatus: String(after.lifecycleStatus ?? "active"),
+            },
           },
         },
         { merge: true },

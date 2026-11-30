@@ -52,6 +52,7 @@
     "update": "Actualizar",
     "confirm": "Confirmar",
     "loading": "Cargando…",
+    "loadingWorkspace": "Cargando tu espacio…",
     "retry": "Reintentar",
     "refresh": "Actualizar"
   },
@@ -1695,7 +1696,14 @@
   },
   "workspace": {
     "activeStore": "Negocio activo",
+    "businessBadge": "Negocio",
+    "createAnotherBusinessProject": "Crear otro Negocio",
+    "createBusinessProject": "Crear proyecto de Negocio",
+    "createPersonalProject": "Crear proyecto Personal",
     "joinStore": "Unirme",
+    "openPersonalProject": "Abrir proyecto Personal",
+    "personalBadge": "Personal",
+    "projectCreatedToast": "Nuevo proyecto creado",
     "saveToCloud": "Guardar en el espacio en la nube",
     "savedToCloudToast": "Guardado en tu espacio en la nube",
     "selectStore": "Elegí un negocio",

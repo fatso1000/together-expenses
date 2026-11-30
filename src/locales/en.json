@@ -52,6 +52,7 @@
     "update": "Update",
     "confirm": "Confirm",
     "loading": "Loading…",
+    "loadingWorkspace": "Loading your workspace…",
     "retry": "Retry",
     "refresh": "Refresh"
   },
@@ -1695,7 +1696,14 @@
   },
   "workspace": {
     "activeStore": "Active store",
+    "businessBadge": "Business",
+    "createAnotherBusinessProject": "Create another Business",
+    "createBusinessProject": "Create Business project",
+    "createPersonalProject": "Create Personal project",
     "joinStore": "Join",
+    "openPersonalProject": "Open Personal project",
+    "personalBadge": "Personal",
+    "projectCreatedToast": "New project created",
     "saveToCloud": "Save to cloud workspace",
     "savedToCloudToast": "Saved to your cloud workspace",
     "selectStore": "Select a store",

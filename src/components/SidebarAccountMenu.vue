@@ -106,9 +106,11 @@ import {
   CloudUpload,
   LogIn,
   LogOut,
+  Plus,
   Shield,
   ShieldCheck,
   UserPlus,
+  Wallet,
 } from "lucide-vue-next";
 import Menu from "primevue/menu";
 import type { MenuItem } from "primevue/menuitem";
@@ -232,8 +234,11 @@ const menuItems = computed<SidebarMenuOption[]>(() => {
         items: workspace.memberships.map((membership) => ({
           key: `workspace-${membership.workspaceId}`,
           label: membership.workspaceName,
-          lucideIcon: Building2,
-          badge: membership.role.replace("_", " "),
+          lucideIcon: membership.mode === "personal" ? Wallet : Building2,
+          badge:
+            membership.mode === "personal"
+              ? t("workspace.personalBadge")
+              : membership.role.replace("_", " "),
           active: membership.workspaceId === workspace.activeWorkspace?.id,
           command: () => {
             void handleSwitchWorkspace(membership.workspaceId);
@@ -250,6 +255,36 @@ const menuItems = computed<SidebarMenuOption[]>(() => {
         disabled: creatingWorkspace.value,
         command: () => {
           void createCloudWorkspaceFromCurrent();
+        },
+      });
+      hasCloudWorkspaceSection = true;
+    }
+
+    if (workspace.canCreatePersonalWorkspace) {
+      items.push({
+        key: "create-personal-project",
+        label: t("workspace.createPersonalProject"),
+        lucideIcon: Plus,
+        badge: t("workspace.personalBadge"),
+        tone: "accent",
+        command: () => {
+          void openCreateProject("personal");
+        },
+      });
+      hasCloudWorkspaceSection = true;
+    }
+
+    if (workspace.canCreateBusinessWorkspace) {
+      items.push({
+        key: "create-business-project",
+        label: workspace.hasBusinessWorkspace
+          ? t("workspace.createAnotherBusinessProject")
+          : t("workspace.createBusinessProject"),
+        lucideIcon: Plus,
+        badge: t("workspace.businessBadge"),
+        tone: "accent",
+        command: () => {
+          void openCreateProject("business");
         },
       });
       hasCloudWorkspaceSection = true;
@@ -342,6 +377,13 @@ const menuItems = computed<SidebarMenuOption[]>(() => {
 
 function toggleMenu(event: Event) {
   menuRef.value?.toggle(event);
+}
+
+async function openCreateProject(mode: "personal" | "business") {
+  await router.push({
+    path: "/onboarding",
+    query: { mode, action: "new-project" },
+  });
 }
 
 async function handleSwitchWorkspace(nextId: string) {
