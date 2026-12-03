@@ -1,3 +1,8 @@
+/**
+ * Source-text UI governance tests for `src/views/Dashboard.vue`, `RectangleButton.vue`, and `src/styles.css`.
+ * Ensures legacy `.quick-entry-actions` CSS is removed in favor of Tailwind grid utilities
+ * and guards the 3-button quick-entry layout (`quick`, `items`, `receipt`) and touch target sizes.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

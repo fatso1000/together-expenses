@@ -1,3 +1,8 @@
+/**
+ * Unit tests for recurring payment date scheduling (`src/lib/finance.ts`) and storage persistence (`src/lib/storage.ts`).
+ * Guards weekly/fortnightly/monthly/yearly rollover (including month-end and leap-year clamping),
+ * week inclusion checks, and v4/v5 backup serialization of `lastLoggedDate` and `lastSkippedDate`.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -41,6 +46,7 @@ test("isDateInWeek verifies whether a payment date falls inside a target week", 
   assert.equal(isDateInWeek("", weekStart, weekEnd), false);
 });
 
+// Schema v4+ backups preserve `lastLoggedDate` and `lastSkippedDate` across `parseBackup` (`src/lib/storage.ts`).
 test("FrequentPayment accepts and preserves lastLoggedDate and lastSkippedDate in storage", () => {
   const sampleBackup = {
     version: 4,

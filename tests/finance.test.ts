@@ -1,3 +1,8 @@
+/**
+ * Unit tests for core personal/shared money calculations in `src/lib/finance.ts`.
+ * Guards integer-cent parsing, formula-safe CSV export, multi-currency isolation (NZD vs USD),
+ * account balance tracking, category budget thresholds, and payday-anchored 7-day week cycles.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -67,6 +72,7 @@ test("previous month crosses year and handles leap year", () => {
   assert.equal(previousMonth("2026-01"), "2025-12");
   assert.equal(previousMonth("2024-03"), "2024-02");
 });
+// Formula prefixes (`=`, `+`, `-`, `@`) are escaped with a leading quote in `csv()` to prevent spreadsheet injection.
 test("CSV preserves commas and quotes and neutralizes formulas", () => {
   const output = csv([
     { ...expense(1234), merchant: "=SUM(1,2)", note: '"quoted", text' },
@@ -274,6 +280,7 @@ test("expenses attached to NZ account discount exclusively from nz savings witho
   assert.equal(comparison.spentPercent, 2.4);
 });
 
+// `getWeekStart`/`getWeekEnd` in `src/lib/finance.ts` anchor 7-day pay cycles to `payDayOfWeek` (default 1 = Monday).
 test("getWeekStart and getWeekEnd calculate 7-day cycles based on salary payment day", () => {
   // Thursday = 4
   // 2026-10-29 is Thursday

@@ -121,6 +121,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Platform Owner drawer for recording manual client payments (bank transfer,
+ * cash, card, or waived) against open invoices or generating a fresh invoice.
+ *
+ * Connected to:
+ * - Rendered inside `AdminBackofficeView.vue` (`/admin` route).
+ * - Fetches invoices via `fetchWorkspaceInvoices` (`src/lib/workspace-cloud.ts`)
+ *   and commits via `useWorkspace().adminRecordClientPayment` (`src/stores/workspace.ts`).
+ */
 import { computed, ref, shallowRef, watch } from "vue";
 import { BadgeDollarSign } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -158,7 +167,7 @@ const visible = computed<boolean>({
 const selectedWorkspaceId = shallowRef("");
 const openInvoices = ref<StoreInvoice[]>([]);
 const selectedInvoiceId = shallowRef("");
-const amountText = shallowRef("29.00");
+const amountText = shallowRef("33.00");
 const paymentMethod = shallowRef<NonNullable<StoreInvoice["paymentMethod"]>>("bank_transfer");
 const paymentReference = shallowRef("");
 const sendReceipt = shallowRef(true);
@@ -198,13 +207,19 @@ function syncInvoiceAmount() {
   }
 }
 
+let invoiceLoadSeq = 0;
+
 async function loadStoreInvoices() {
-  if (!selectedWorkspaceId.value) return;
+  const wsId = selectedWorkspaceId.value;
+  if (!wsId) return;
+  const seq = ++invoiceLoadSeq;
   loadingInvoices.value = true;
+  errorMsg.value = "";
   openInvoices.value = [];
   selectedInvoiceId.value = "";
   try {
-    const all = await fetchWorkspaceInvoices(selectedWorkspaceId.value);
+    const all = await fetchWorkspaceInvoices(wsId);
+    if (seq !== invoiceLoadSeq || selectedWorkspaceId.value !== wsId) return;
     openInvoices.value = all.filter((i) => i.status === "open" || i.status === "overdue");
     if (openInvoices.value.length > 0) {
       selectedInvoiceId.value = openInvoices.value[0].id;
@@ -217,8 +232,14 @@ async function loadStoreInvoices() {
           : 0);
       amountText.value = (Math.max(0, total) / 100).toFixed(2);
     }
+  } catch (reason) {
+    if (seq === invoiceLoadSeq) {
+      errorMsg.value = friendlyError(reason);
+    }
   } finally {
-    loadingInvoices.value = false;
+    if (seq === invoiceLoadSeq) {
+      loadingInvoices.value = false;
+    }
   }
 }
 

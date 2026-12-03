@@ -358,6 +358,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Top-level onboarding orchestrator managing Welcome, Connect Existing Device, Guided Setup Wizard, and Sync Ready stages.
+ * Mounted by `src/views/OnboardingView.vue` (route `/onboarding`).
+ * Connects to `useOnboardingSetup.ts` for wizard state/submission, `useAuth`, `useExpenses`, `useWorkspace`, and `src/lib/sync-link.ts`.
+ */
 import { computed, onMounted, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -399,6 +404,7 @@ import { useWorkspace } from "@/stores/workspace";
 import { buildPrivateSyncLink } from "@/lib/sync-link";
 import { useI18n } from "@/lib/i18n";
 
+// --- Props, Stores & Wizard Context ---
 defineProps<{
   backgroundStyle: Record<string, string>;
 }>();
@@ -411,21 +417,25 @@ const router = useRouter();
 const { t, locale, toggleLocale } = useI18n();
 const setup = useOnboardingSetup();
 
+// --- Local Navigation & Sync State ---
 type ViewMode = "welcome" | "connect" | "setup" | "sync-ready";
 
 const isNewProjectFlow = computed(() => route.query.action === "new-project");
 
-const viewMode = shallowRef<ViewMode>(
+const shouldOpenConnectInitially =
   auth.isAuthenticated &&
-    (store.pendingConnection || route.query.view === "connect")
-    ? "connect"
-    : "welcome",
+  (store.pendingConnection || route.query.view === "connect");
+
+const viewMode = shallowRef<ViewMode>(
+  shouldOpenConnectInitially ? "connect" : "welcome",
 );
 const pendingMode = shallowRef<AppMode | null>(null);
 const pendingConnect = shallowRef(false);
 const createdSyncKey = shallowRef("");
 const linkCopied = shallowRef(false);
 
+// --- Route Query Synchronization ---
+// Deep links from `ProductIntroLanding.vue` or workspace switchers can pre-select connect or personal/business setup.
 async function syncFromRouteQuery() {
   if (route.query.view === "connect") {
     if (!auth.isAuthenticated) {
@@ -435,25 +445,29 @@ async function syncFromRouteQuery() {
     }
     return;
   }
+
   const requestedMode = route.query.mode;
-  if (requestedMode === "personal" || requestedMode === "business") {
-    if (
-      requestedMode === "personal" &&
-      auth.isAuthenticated &&
-      workspace.hasPersonalWorkspace &&
-      workspace.personalWorkspace
-    ) {
-      const loaded = await workspace.selectWorkspace(
-        workspace.personalWorkspace.workspaceId,
-      );
-      if (loaded) {
-        store.hydrateFromCloudWorkspace(loaded);
-      }
-      await router.replace("/");
-      return;
+  if (requestedMode !== "personal" && requestedMode !== "business") return;
+
+  // Users only have one personal workspace; if it already exists, load and open it instead of creating a duplicate.
+  const canReusePersonalWorkspace =
+    requestedMode === "personal" &&
+    auth.isAuthenticated &&
+    workspace.hasPersonalWorkspace &&
+    Boolean(workspace.personalWorkspace);
+
+  if (canReusePersonalWorkspace && workspace.personalWorkspace) {
+    const loaded = await workspace.selectWorkspace(
+      workspace.personalWorkspace.workspaceId,
+    );
+    if (loaded) {
+      store.hydrateFromCloudWorkspace(loaded);
     }
-    requestModeSetup(requestedMode);
+    await router.replace("/");
+    return;
   }
+
+  requestModeSetup(requestedMode);
 }
 
 onMounted(() => {
@@ -467,6 +481,7 @@ watch(
   },
 );
 
+// --- Auth-Gated Flow Transitions ---
 function goHome() {
   void router.push("/");
 }
@@ -523,6 +538,7 @@ function requestConnect() {
   viewMode.value = "connect";
 }
 
+// Resume the user's intended onboarding branch immediately after Firebase Auth completes.
 watch(
   () => auth.isAuthenticated,
   (authenticated) => {
@@ -554,6 +570,7 @@ watch(
   },
 );
 
+// --- Stepper Controls & Final Submission ---
 const createdPrivateLink = computed(() =>
   createdSyncKey.value
     ? buildPrivateSyncLink(

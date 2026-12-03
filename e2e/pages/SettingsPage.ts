@@ -1,3 +1,8 @@
+/**
+ * Page object for the Settings hub (`/#/settings` → `src/views/Settings.vue` in
+ * `src/main.ts`): initial account balances, weekly salary, FX rate conversion, JSON
+ * backup export/restore, database clear, and custom category creation.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class SettingsPage {

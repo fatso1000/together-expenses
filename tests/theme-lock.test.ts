@@ -1,3 +1,8 @@
+/**
+ * Source-text dark-mode lock tests for `src/App.vue`, `index.html`, and `src/main.ts`.
+ * Guards permanent obsidian dark mode (`p-dark` class, `data-theme="dark"`, Aura `darkModeSelector`)
+ * and prevents reintroduction of light/dark theme toggle controls or `expenses-theme` storage.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

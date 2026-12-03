@@ -252,6 +252,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Shared onboarding step for recurring bills (Personal `frequent` step) and fixed business overheads (`business_overhead` step).
+ * Rendered by `OnboardingFlow.vue`.
+ * Connects to `useOnboardingSetup.ts` (`saveFrequentPayment`, `removeFrequentPayment`), `src/lib/business-presets.ts`, and `src/lib/finance.ts`.
+ */
 import { computed, reactive, shallowRef, watch } from "vue";
 import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -412,6 +417,7 @@ function addOrUpdatePayment() {
     }
     const cents = parseMoney(form.amount);
     const now = Date.now();
+    // Stages into `useOnboardingSetup.frequentPayments`; committed to `useExpenses` when the wizard finishes.
     props.setup.saveFrequentPayment({
       id: editingId.value || crypto.randomUUID(),
       name: form.name.trim(),

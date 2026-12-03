@@ -114,6 +114,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal onboarding step 1: captures starting Global USD/NZD balances, NZ Savings balance, weekly salary, and pay schedule.
+ * Rendered by `OnboardingFlow.vue` when `setup.currentStepId === "accounts"`.
+ * Connects to `useOnboardingSetup.ts` (`accountsForm`, `convertUsdToNzd`, `refreshRatesAndConvert`), `useExpenses`, and `src/lib/finance.ts`.
+ */
 import { computed } from "vue";
 import { RefreshCw, Wallet } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -143,6 +148,7 @@ const dayOptions = computed(() => [
   { value: 0 as DayOfWeek, label: t("days.0") },
 ]);
 
+// Keep `payDayOfWeek` aligned with the picked `payDate` so weekly budget windows match.
 const selectedPayDate = computed<Date | null>({
   get() {
     return parseIsoDate(props.setup.accountsForm.payDate);

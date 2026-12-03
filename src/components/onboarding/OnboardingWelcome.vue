@@ -279,6 +279,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Welcome screen inside the onboarding flow letting users choose Personal mode, Business mode, device sync, or backup restore.
+ * Rendered by `OnboardingFlow.vue` when `viewMode === "welcome"`.
+ * Connects to `useAuth`, `useExpenses` (`restore`), `useWorkspace` (`businessModePolicy`), and `src/lib/saas-types.ts`.
+ */
 import { computed, shallowRef, useTemplateRef } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -331,6 +336,7 @@ const businessHighlights = [
   "onboarding.businessTagProfit",
 ] as const;
 
+// Platform owners bypass public business-mode rollout gates so they can test or provision workspaces freely.
 const isBusinessDisabled = computed(
   () =>
     !workspace.isPlatformOwner && workspace.businessModePolicy === "disabled",

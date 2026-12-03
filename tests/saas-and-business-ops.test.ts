@@ -1,3 +1,9 @@
+/**
+ * Unit and source-text security tests for `src/lib/business-presets.ts`, `src/lib/saas-types.ts`,
+ * `src/lib/ai-provider.ts`, `src/lib/modes.ts`, `AiSettings.vue`, `AdminBackoffice.vue`, and `QuickPaymentDrawer.vue`.
+ * Guards RBAC permissions, workspace lifecycle write/hard blocks, hidden owner-funded Managed AI,
+ * and Platform Owner UI visibility gates.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

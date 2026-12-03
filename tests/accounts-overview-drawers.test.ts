@@ -1,3 +1,8 @@
+/**
+ * Source-text and SFC template compilation guard for `src/components/AccountsOverview.vue`.
+ * Ensures the income log PrimeVue Drawer remains inside the Card `#content` slot,
+ * compiles without template errors, and reuses the shared `IncomeLogList` component.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

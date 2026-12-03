@@ -31,6 +31,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Inline price-comparison alert showing how an item's unit price compares against historical purchases.
+ * Rendered by `PurchaseItemRow.vue`, `QuickCompare.vue`, and `LivePriceCamera.vue`.
+ * Connects to `comparePrice` in `src/lib/products.ts` and `money` in `src/lib/finance.ts`.
+ */
 import { computed } from "vue";
 import { TrendingDown, TrendingUp, Minus } from "lucide-vue-next";
 import Message from "primevue/message";

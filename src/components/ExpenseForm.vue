@@ -650,6 +650,16 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Primary expense entry and edit drawer supporting Quick Amount, Itemized
+ * line items, and Receipt OCR scanning with side-by-side photo/transcript preview.
+ *
+ * Connected to:
+ * - Rendered in `App.vue` / `Dashboard.vue` / `Expenses.vue` when `store.editor` is active.
+ * - Receives OCR suggestions from `ReceiptReader.vue`, edits lines via `ItemEditor.vue`,
+ *   and creates custom categories via `CategoryManager.vue`.
+ * - Persists expenses and optional stock restocks via `useExpenses().saveExpense` (`src/stores/expenses.ts`).
+ */
 import { reactive, ref, shallowRef, computed, useTemplateRef } from "vue";
 import {
   X,
@@ -714,9 +724,14 @@ const store = useExpenses();
 const source = props.expense ?? store.repeat;
 const drawerIsOpen = ref(true);
 
-const mode = shallowRef<"quick" | "items" | "receipt">(
-  source?.items?.length ? "items" : props.expense ? "quick" : store.entryMode,
-);
+// --- Entry Mode & Shop Autocomplete ---
+function resolveInitialMode(): "quick" | "items" | "receipt" {
+  if (source?.items?.length) return "items";
+  if (props.expense) return "quick";
+  return store.entryMode;
+}
+
+const mode = shallowRef<"quick" | "items" | "receipt">(resolveInitialMode());
 
 const entryModeOptions = computed(() => [
   { value: "quick" as const, label: t("dashboard.quickAmount"), icon: Zap },
@@ -732,16 +747,18 @@ function searchShops(event: AutoCompleteCompleteEvent) {
     .filter((name) => !query || name.toLowerCase().includes(query));
 }
 
+// --- Form State & Account/Category Options ---
 const defaultCategoryForMode = store.isBusinessMode
   ? "Stock & Inventory"
   : "Groceries";
-const defaultAccountForMode = (
-  store.isBusinessMode
-    ? store.activeAccountsList.find((a) => a.kind === "bank")?.id ??
-      store.activeAccountsList[0]?.id ??
-      "biz-bank"
-    : "global"
-) as AccountId;
+
+function resolveDefaultAccount(): AccountId {
+  if (!store.isBusinessMode) return "global";
+  const bankAcc = store.activeAccountsList.find((a) => a.kind === "bank");
+  return (bankAcc?.id ?? store.activeAccountsList[0]?.id ?? "biz-bank") as AccountId;
+}
+
+const defaultAccountForMode = resolveDefaultAccount();
 
 const form = reactive({
   amount: source ? (source.amount / 100).toFixed(2) : "",
@@ -871,12 +888,18 @@ async function copyTranscript() {
   } catch {}
 }
 
+// --- Itemized Lines & Discount Calculations ---
+// Accepts "0", "0.0", or "0.00" so free/zero-priced receipt lines pass validation.
+const ZERO_MONEY_RE = /^0(?:\.0{1,2})?$/;
+// Supports fractional weights/quantities up to 3 decimal places (e.g. 1.250 kg).
+const THREE_DECIMAL_QTY_RE = /^\d+(?:\.\d{1,3})?$/;
+
 function readLines(): PurchaseItem[] {
   return lines.value.map((item) => {
     if (!item.title.trim()) throw new Error("Give each item a name.");
     const price = item.price.trim();
-    const unitPrice = /^0(?:\.0{1,2})?$/.test(price) ? 0 : parseMoney(price);
-    if (!/^\d+(?:\.\d{1,3})?$/.test(item.quantity))
+    const unitPrice = ZERO_MONEY_RE.test(price) ? 0 : parseMoney(price);
+    if (!THREE_DECIMAL_QTY_RE.test(item.quantity))
       throw new Error("Quantity needs up to three decimal places.");
     const quantity = Number(item.quantity);
     if (!validQuantity(quantity))
@@ -906,7 +929,7 @@ function readLines(): PurchaseItem[] {
 function discountCents(): number {
   try {
     const trimmed = discount.value.trim();
-    if (!trimmed || /^0(?:\.0{1,2})?$/.test(trimmed)) return 0;
+    if (!trimmed || ZERO_MONEY_RE.test(trimmed)) return 0;
     return Math.abs(signedMoney(trimmed));
   } catch {
     return 0;
@@ -943,6 +966,8 @@ const totalMismatch = computed(
     calculated.value !== receipt.value.amount,
 );
 
+// --- Receipt OCR Preview & Apply Flow ---
+// Flow: ReceiptReader.vue (`@result`) -> applyReceipt() -> ExpenseForm draft -> store.saveExpense()
 function applyReceipt(value: ReceiptSuggestion, imageUrl?: string) {
   receiptNote.value = "";
   if (value.currency === "USD") {
@@ -1000,7 +1025,9 @@ function onCategoryCreated(categoryName: string) {
   showCategoryManager.value = false;
 }
 
+// --- Validation & Submit ---
 async function submit() {
+  if (busy.value) return;
   busy.value = true;
   error.value = "";
   try {
@@ -1012,7 +1039,10 @@ async function submit() {
       throw new Error("Add an item or choose Quick amount.");
 
     const items = itemized.value ? readLines() : [];
-    const discountAmount = items.length ? discountCents() : 0;
+    let discountAmount = 0;
+    if (items.length && discount.value.trim() && !ZERO_MONEY_RE.test(discount.value.trim())) {
+      discountAmount = Math.abs(signedMoney(discount.value.trim()));
+    }
     const itemsSubtotal = items.length ? itemsTotal(items) : 0;
 
     if (items.length && discountAmount > itemsSubtotal) {

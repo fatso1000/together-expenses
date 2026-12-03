@@ -1,3 +1,8 @@
+/**
+ * E2E spec for the Products catalog (`/#/products` → `src/views/Products.vue` in
+ * `src/main.ts`): product search and unit filters, create/edit/merge/delete flows,
+ * expandable shop price history, and the Quick Compare modal.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { ProductsPage } from "../pages/ProductsPage";
 

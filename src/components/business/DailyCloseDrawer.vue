@@ -2,6 +2,8 @@
   <Drawer
     v-model:visible="store.dailyCloseOpen"
     position="right"
+    :dismissable="!busy"
+    :closeOnEscape="!busy"
     class="w-full! sm:w-[460px]! max-w-full!"
   >
     <template #header>
@@ -131,6 +133,7 @@
           severity="secondary"
           variant="outlined"
           class="min-h-11"
+          :disabled="busy"
           @click="store.dailyCloseOpen = false"
         >
           {{ t("common.cancel") }}
@@ -144,7 +147,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+/**
+ * End-of-day till cash-up drawer calculating expected cash (opening float +
+ * paid cash sales - cash expenses) and live over/short variance.
+ *
+ * Connected to:
+ * - Rendered in `App.vue` / `Dashboard.vue`, controlled by `store.dailyCloseOpen`.
+ * - Computes till math via `src/lib/finance-business.ts` and saves via `useExpenses().saveDailyClose`.
+ */
+import { computed, shallowRef, watch } from "vue";
 import { Calculator } from "lucide-vue-next";
 import Drawer from "primevue/drawer";
 import Button from "primevue/button";
@@ -182,6 +193,20 @@ const countedCashText = shallowRef("");
 const note = shallowRef("");
 const busy = shallowRef(false);
 const failure = shallowRef("");
+
+// Reset date, float, and error state whenever the drawer reopens (e.g. after midnight or account edits).
+watch(
+  () => store.dailyCloseOpen,
+  (isOpen) => {
+    if (isOpen) {
+      selectedDate.value = parseIsoDate(today());
+      openingFloatText.value = defaultFloat.value;
+      countedCashText.value = "";
+      note.value = "";
+      failure.value = "";
+    }
+  },
+);
 
 const targetDateIso = computed(
   () => formatIsoDate(selectedDate.value) || today(),
@@ -247,6 +272,7 @@ const varianceCents = computed(
 );
 
 async function submitClose() {
+  if (busy.value) return;
   failure.value = "";
   busy.value = true;
   try {

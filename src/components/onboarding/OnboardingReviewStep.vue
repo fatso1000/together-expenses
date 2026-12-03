@@ -446,6 +446,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Final review step of the onboarding wizard summarizing Personal or Business selections, optional desktop Ollama check, and Personal local/cloud sync preference.
+ * Rendered by `OnboardingFlow.vue` on the final `review` step.
+ * Connects to `useOnboardingSetup.ts`, `useExpenses`, `useWorkspace`, `src/lib/saas-types.ts`, and `src/lib/ollama.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import {
   CalendarClock,
@@ -473,6 +478,7 @@ import { checkOllamaStatus, type OllamaStatus } from "@/lib/ollama";
 import { useI18n } from "@/lib/i18n";
 import type { OnboardingSetupContext } from "@/composables/useOnboardingSetup";
 
+// --- Props & Stores ---
 const props = defineProps<{
   setup: OnboardingSetupContext;
 }>();
@@ -481,6 +487,7 @@ const store = useExpenses();
 const workspace = useWorkspace();
 const { t } = useI18n();
 
+// --- Business Plan Summary ---
 const selectedBusinessPlan = computed(() => {
   const pool = workspace.enabledPricingPlans.length
     ? workspace.enabledPricingPlans
@@ -497,6 +504,7 @@ const selectedBusinessPriceCents = computed(() =>
   ),
 );
 
+// --- Desktop Local AI (Ollama) Connection Check ---
 const ollamaTesting = shallowRef(false);
 const ollamaStatus = shallowRef<OllamaStatus | null>(null);
 

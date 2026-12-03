@@ -84,6 +84,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Period summary cards plus a combined bar/line chart comparing money spent against savings deposits.
+ * Rendered by `Reports.vue` using a pre-computed `PeriodSavingsSummary` from `src/lib/finance.ts`.
+ * Connects to `useExpenses`, `buildPeriodBuckets` (`src/lib/finance.ts`), and `src/lib/charts.ts`.
+ */
 import { computed } from "vue";
 import { Chart } from "vue-chartjs";
 import type { ChartData, ChartOptions } from "chart.js";
@@ -117,6 +122,7 @@ const hasPoints = computed(() =>
   buckets.value.points.some((p) => p.spent > 0 || p.savings > 0),
 );
 
+// Fall back to estimated salary surplus when no explicit savings deposits were recorded.
 const highlightValue = computed(() => {
   if (props.summary.recordedSavings > 0 || props.summary.estimatedIncome <= 0) {
     return props.summary.netCashflow;

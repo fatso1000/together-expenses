@@ -1,3 +1,12 @@
+/**
+ * Dashboard widget metadata/order normalization (Personal & Business) and background
+ * gradient presets that emit the adaptive CSS surface tokens used by PrimeVue.
+ *
+ * Connected to:
+ * - Consumed by `src/stores/ui-prefs.ts`, `src/App.vue`, and `DashboardView.vue`.
+ * - Generated `--surface*` / `--input-bg` variables feed `src/theme/preset.ts` and `src/style.css`.
+ * - Covered by `tests/dashboard-layout.test.ts`.
+ */
 import type { AppMode } from "@/lib/types";
 
 export type PersonalWidgetId =

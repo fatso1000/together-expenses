@@ -215,6 +215,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Interactive multi-turn AI spending advisor chat with structured verdict,
+ * data insights, and actionable savings cards.
+ *
+ * Connected to:
+ * - Rendered inside `AiChatView.vue` (`/chat` route).
+ * - Persists messages and sends prompts via `useAiChat` (`src/stores/ai-chat.ts`) and `src/lib/ai-chat.ts`.
+ */
 import { computed, ref, nextTick, watch, onMounted } from "vue";
 import {
   MessageSquare,

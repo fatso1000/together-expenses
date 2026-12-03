@@ -439,6 +439,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal Money Plan view (`/plan`): payday allocation buckets, savings goal buckets,
+ * cash runway KPI, and recent logged income entries.
+ *
+ * Connected to:
+ * - Reads/writes `allocationPlan`, `goals`, and `incomeLog` via `src/stores/expenses.ts`.
+ * - Uses payday/goal math from `src/lib/finance-personal.ts` and renders `IncomeLogList.vue`.
+ */
 import { computed, ref, shallowRef, watch } from "vue";
 import { Pencil, PieChart, Plus, Target, Trash2, TrendingUp } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -468,6 +476,7 @@ import type { AllocationPlan, GoalBucket } from "@/lib/types";
 const store = useExpenses();
 const { t } = useI18n();
 
+// --- Payday Allocation Split Draft & Presets ---
 const billsPctText = shallowRef(String(store.allocationPlan.billsPercent));
 const spendingPctText = shallowRef(String(store.allocationPlan.spendingPercent));
 const savingsPctText = shallowRef(String(store.allocationPlan.savingsPercent));
@@ -499,6 +508,7 @@ const planDraft = computed<AllocationPlan>(() => ({
 
 const referenceWeeklyIncomeCents = computed(() => {
   if (store.salary.weeklyAverageNZD > 0) return store.salary.weeklyAverageNZD;
+  // Fall back to monthly logged income divided by average weeks per month (52 / 12 ≈ 4.33).
   if (store.monthIncomeTotal > 0) return Math.round(store.monthIncomeTotal / 4.33);
   return 0;
 });
@@ -524,14 +534,18 @@ function applyPreset(preset: AllocationPlan) {
 }
 
 async function savePlan() {
+  if (savingPlan.value) return;
   savingPlan.value = true;
   try {
     await store.saveAllocationPlan(planDraft.value);
+  } catch (reason) {
+    store.error = friendlyError(reason);
   } finally {
     savingPlan.value = false;
   }
 }
 
+// --- Savings Goal Buckets ---
 const goalProgressList = computed(() =>
   store.goals
     .filter((g) => !g.archived)
@@ -546,6 +560,7 @@ const totalGoalsTargetCents = computed(() =>
   goalProgressList.value.reduce((sum, item) => sum + item.goal.targetAmount, 0),
 );
 
+// --- Goal Drawer Form & Actions ---
 const goalDrawerOpen = shallowRef(false);
 const editingGoal = ref<GoalBucket | null>(null);
 const goalName = shallowRef("");
@@ -585,7 +600,17 @@ async function submitGoal() {
   }
 }
 
+const contributingGoalId = shallowRef<string | null>(null);
+
 async function quickContribute(goalId: string, cents: number) {
-  await store.contributeToGoal(goalId, cents);
+  if (contributingGoalId.value) return;
+  contributingGoalId.value = goalId;
+  try {
+    await store.contributeToGoal(goalId, cents);
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  } finally {
+    contributingGoalId.value = null;
+  }
 }
 </script>

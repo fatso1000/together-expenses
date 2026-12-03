@@ -1,3 +1,8 @@
+/**
+ * Page object for the Shops directory view (`/#/shops` → `src/views/Shops.vue` in
+ * `src/main.ts`): shop search, add/edit/delete shop cards, and launching an itemized
+ * purchase in the expense drawer prefilled with the selected shop.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class ShopsPage {

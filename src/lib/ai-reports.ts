@@ -1,3 +1,12 @@
+/**
+ * AI-driven report section prioritization, alert normalization, and executive summary
+ * generation for the Reports view.
+ *
+ * Connected to:
+ * - Called by `src/views/ReportsView.vue` using digests computed from `src/lib/finance.ts`.
+ * - Delegates model calls to `generateAiJson` in `src/lib/ai-provider.ts`.
+ * - Covered by `tests/period-savings-and-reports.test.ts`.
+ */
 import { generateAiJson, isAiConfigured } from "@/lib/ai-provider";
 
 export type ReportSectionId =

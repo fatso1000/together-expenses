@@ -296,6 +296,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Landing-page comparison, visual features carousel, 3-step workflow, and practical AI capability band.
+ * Rendered by `ProductIntroLanding.vue` below `IntroShopShowcase.vue`.
+ * Connects to `AI_PROVIDERS` (`src/lib/ai-provider.ts`), `AiProviderIcon.vue`, and `useI18n`.
+ */
 import {
   Camera,
   ChartNoAxesCombined,

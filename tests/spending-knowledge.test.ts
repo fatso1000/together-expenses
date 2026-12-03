@@ -1,3 +1,8 @@
+/**
+ * Unit tests for `src/lib/spending-knowledge.ts` AI advisor scope filtering and context formatting.
+ * Guards financial vs. off-topic query classification, regular purchase indexing across shops,
+ * keyword product matching, and compact prompt summary generation.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Expense } from "../src/lib/types.ts";

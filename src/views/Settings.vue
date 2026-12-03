@@ -66,7 +66,11 @@
     <!-- Visual Configuration Cards Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
       <!-- AI Providers Visual Card -->
-      <RouterLink to="/settings/ai" class="block text-inherit no-underline group">
+      <RouterLink
+        v-if="canAccessSettingsPath('/settings/ai')"
+        to="/settings/ai"
+        class="block text-inherit no-underline group"
+      >
         <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
           <template #content>
             <div class="flex flex-col justify-between gap-4 h-full">
@@ -111,7 +115,11 @@
       </RouterLink>
 
       <!-- Accounts & Salary Visual Card -->
-      <RouterLink to="/settings/accounts" class="block text-inherit no-underline group">
+      <RouterLink
+        v-if="canAccessSettingsPath('/settings/accounts')"
+        to="/settings/accounts"
+        class="block text-inherit no-underline group"
+      >
         <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
           <template #content>
             <div class="flex flex-col justify-between gap-4 h-full">
@@ -176,7 +184,11 @@
       </RouterLink>
 
       <!-- Categories Visual Card -->
-      <RouterLink to="/settings/categories" class="block text-inherit no-underline group">
+      <RouterLink
+        v-if="canAccessSettingsPath('/settings/categories')"
+        to="/settings/categories"
+        class="block text-inherit no-underline group"
+      >
         <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
           <template #content>
             <div class="flex flex-col justify-between gap-4 h-full">
@@ -220,7 +232,11 @@
       </RouterLink>
 
       <!-- Frequent Payments Visual Card -->
-      <RouterLink to="/settings/frequent" class="block text-inherit no-underline group">
+      <RouterLink
+        v-if="canAccessSettingsPath('/settings/frequent')"
+        to="/settings/frequent"
+        class="block text-inherit no-underline group"
+      >
         <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
           <template #content>
             <div class="flex flex-col justify-between gap-4 h-full">
@@ -258,7 +274,7 @@
 
       <!-- Business Billing & Invoices Card -->
       <RouterLink
-        v-if="store.isBusinessMode"
+        v-if="store.isBusinessMode && canAccessSettingsPath('/settings/billing')"
         to="/settings/billing"
         class="block text-inherit no-underline group"
       >
@@ -289,7 +305,7 @@
               <div class="flex items-center justify-between text-[11px] text-muted pt-2.5 border-t border-white/8 tabular-nums">
                 <span>{{ workspace.activeWorkspace?.billing.planName || "Small Shop" }}</span>
                 <strong class="text-accent">
-                  {{ store.displayMoney(workspace.activeWorkspace?.billing.monthlyBaseCents ?? 2900) }}/{{ t("billing.perMonth") }}
+                  {{ store.displayMoney(workspace.activeWorkspace?.billing.monthlyBaseCents ?? 3300) }}/{{ t("billing.perMonth") }}
                 </strong>
               </div>
             </div>
@@ -299,7 +315,7 @@
 
       <!-- Business Team & Access Card -->
       <RouterLink
-        v-if="store.isBusinessMode"
+        v-if="store.isBusinessMode && canAccessSettingsPath('/settings/team')"
         to="/settings/team"
         class="block text-inherit no-underline group"
       >
@@ -366,7 +382,11 @@
       </RouterLink>
 
       <!-- Data & Backup Visual Card -->
-      <RouterLink to="/settings/data" class="block text-inherit no-underline group">
+      <RouterLink
+        v-if="canAccessSettingsPath('/settings/data')"
+        to="/settings/data"
+        class="block text-inherit no-underline group"
+      >
         <Card class="h-full hover:border-accent! hover:-translate-y-0.5 transition-all">
           <template #content>
             <div class="flex flex-col justify-between gap-4 h-full">
@@ -404,6 +424,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Settings Hub view (`/settings`): renders quick language/appearance toggles and
+ * role-filtered navigation cards linking to every settings subpage.
+ *
+ * Connected to:
+ * - Reads mode, balances, categories, and sync status from `src/stores/expenses.ts`.
+ * - Enforces RBAC visibility via `canAccessRouteForRole` (`src/lib/saas-types.ts`) and `src/stores/workspace.ts`.
+ * - Opens `DashboardCustomizer` via `src/stores/ui-preferences.ts`.
+ */
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import {
@@ -427,6 +456,7 @@ import { useWorkspace } from "@/stores/workspace";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { AI_PROVIDERS, getActiveProviderDisplay } from "@/lib/ai-provider";
 import { BACKGROUND_PRESETS } from "@/lib/dashboard-layout";
+import { canAccessRouteForRole } from "@/lib/saas-types";
 import { useI18n } from "@/lib/i18n";
 
 const store = useExpenses();
@@ -434,6 +464,17 @@ const workspace = useWorkspace();
 const uiPrefs = useUiPreferences();
 const { t, locale, toggleLocale } = useI18n();
 
+// --- Role-Based Settings Card Visibility ---
+function canAccessSettingsPath(path: string): boolean {
+  if (!workspace.activeWorkspace) return true;
+  return canAccessRouteForRole(
+    path,
+    workspace.activeRole,
+    workspace.isPlatformOwner,
+  );
+}
+
+// --- Active Theme & AI Summary ---
 const aiInfo = computed(() => getActiveProviderDisplay());
 const activeBillsCount = computed(
   () => store.frequentPayments.filter((p) => p.active).length,

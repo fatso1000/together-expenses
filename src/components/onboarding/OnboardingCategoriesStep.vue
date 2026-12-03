@@ -217,6 +217,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal onboarding step 3: lets users create, preview, and edit custom spending categories alongside preset categories.
+ * Rendered by `OnboardingFlow.vue` when `setup.currentStepId === "categories"`.
+ * Connects to `useOnboardingSetup.ts` (`customCategories`, `saveCustomCategory`), `defaultCategoryDefinitions` (`useExpenses`), and `src/lib/category-presets.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import { Check, Pencil, Plus, Tags, Trash2 } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -292,6 +297,7 @@ function saveCategory() {
     return;
   }
 
+  // Prevent collisions with built-in categories or other staged custom categories before committing to `useOnboardingSetup`.
   const lower = trimmed.toLowerCase();
   const isDefaultConflict = defaultCategoryDefinitions.some(
     (cat) => cat.name.toLowerCase() === lower,

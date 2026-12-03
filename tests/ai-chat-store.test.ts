@@ -1,3 +1,8 @@
+/**
+ * Live Pinia store tests for `src/stores/ai-chat.ts` and `src/lib/spending-knowledge.ts`.
+ * Protects localStorage hydration (`expenses-ai-chat-mode`, `expenses-ai-chat-history`),
+ * out-of-scope query fast-path rejection, account context injection, and Ollama error handling.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -135,6 +140,7 @@ test("sendMessage ignores empty or whitespace input", async () => {
   assert.equal(store.messages.length, 0);
 });
 
+// Guardrail must reject off-topic prompts via `isSpendingRelatedQuery` before invoking fetch.
 test("sendMessage fast-path guardrail rejects out-of-scope query without network call", async () => {
   mockStorageStore.clear();
   setActivePinia(createPinia());

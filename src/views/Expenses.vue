@@ -141,7 +141,15 @@
 </template>
 
 <script setup lang="ts">
-import { shallowRef, computed } from "vue";
+/**
+ * Expenses ledger view: filters, sorts, and exports expenses by period, category,
+ * account, and text query, and launches bulk entry.
+ *
+ * Connected to:
+ * - Reads filtered ledgers and active mode/accounts from `src/stores/expenses.ts`.
+ * - Renders `src/components/ExpenseList.vue` and `src/components/BulkEntry.vue`.
+ */
+import { shallowRef, computed, watch } from "vue";
 import {
   Search,
   Download,
@@ -164,16 +172,28 @@ import { useExpenses } from "@/stores/expenses";
 import { csv, downloadFile, total } from "@/lib/finance";
 import { t } from "@/lib/i18n";
 
+// --- Filter & Sort State ---
 const store = useExpenses();
 const bulk = shallowRef(false);
 const search = shallowRef("");
 const category = shallowRef("");
-const account = shallowRef<"" | "global" | "nz">("");
+const account = shallowRef<string>("");
 const period = shallowRef<"week" | "month" | "all">("month");
 const sortBy = shallowRef<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">(
   "date-desc",
 );
 
+// Reset account & category filters when switching between Personal and Business workspaces
+// so stale account IDs (e.g. `"global"`) never hide every transaction.
+watch(
+  () => store.mode,
+  () => {
+    account.value = "";
+    category.value = "";
+  },
+);
+
+// --- Derived Options & Filtered Ledger ---
 const periodOptions = computed(() => [
   { value: "week" as const, label: t("expenses.thisWeek") },
   { value: "month" as const, label: t("expenses.thisMonth") },
@@ -219,6 +239,22 @@ const periodExpenses = computed(() => {
   return store.monthExpenses;
 });
 
+function matchesSelectedAccount(
+  itemAccountId: string | undefined,
+  selectedAccount: string,
+): boolean {
+  if (!selectedAccount) return true;
+  // In Business mode, match the exact business account ID (`cash-till`, `biz-bank`, `eftpos`, etc.).
+  if (store.isBusinessMode) {
+    return itemAccountId === selectedAccount;
+  }
+  // In Personal mode, legacy expenses without an accountId belong to `"global"`.
+  if (selectedAccount === "nz") {
+    return itemAccountId === "nz";
+  }
+  return itemAccountId !== "nz";
+}
+
 const filtered = computed(() => {
   const query = search.value.trim().toLowerCase();
   const selectedCat = category.value;
@@ -228,15 +264,13 @@ const filtered = computed(() => {
     const matchesCategory = !selectedCat || item.category === selectedCat;
     if (!matchesCategory) return false;
 
-    const matchesAccount =
-      !selectedAccount ||
-      (selectedAccount === "nz"
-        ? item.accountId === "nz"
-        : item.accountId !== "nz");
-    if (!matchesAccount) return false;
+    if (!matchesSelectedAccount(item.accountId, selectedAccount)) {
+      return false;
+    }
 
     if (!query) return true;
-    const searchable = `${item.merchant} ${item.note} ${(item.items ?? []).map((line) => line.title).join(" ")}`.toLowerCase();
+    const itemTitles = (item.items ?? []).map((line) => line.title).join(" ");
+    const searchable = `${item.merchant} ${item.note} ${itemTitles}`.toLowerCase();
     return searchable.includes(query);
   });
 
@@ -263,6 +297,7 @@ const hasActiveFilters = computed(
     sortBy.value !== "date-desc",
 );
 
+// --- Actions & CSV Export ---
 function resetFilters() {
   search.value = "";
   category.value = "";
@@ -271,16 +306,19 @@ function resetFilters() {
   sortBy.value = "date-desc";
 }
 
-function exportCsv() {
-  const filename =
-    period.value === "week"
-      ? `expenses-week-${store.weekStart}.csv`
-      : period.value === "all"
-        ? "expenses-all.csv"
-        : `expenses-${store.month}.csv`;
+function exportFilename(): string {
+  if (period.value === "week") {
+    return `expenses-week-${store.weekStart}.csv`;
+  }
+  if (period.value === "all") {
+    return "expenses-all.csv";
+  }
+  return `expenses-${store.month}.csv`;
+}
 
+function exportCsv() {
   downloadFile(
-    filename,
+    exportFilename(),
     csv(filtered.value),
     "text/csv;charset=utf-8",
   );

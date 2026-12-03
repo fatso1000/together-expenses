@@ -54,7 +54,9 @@
     "loading": "Loading…",
     "loadingWorkspace": "Loading your workspace…",
     "retry": "Retry",
-    "refresh": "Refresh"
+    "refresh": "Refresh",
+    "view": "View",
+    "add": "Add"
   },
   "dashboard": {
     "quickAmount": "Quick amount",
@@ -311,7 +313,8 @@
     "receiptStagePrompt": "Receipt & Transcript Preview",
     "receiptStageDesc": "Scan or upload a paper receipt to compare line items side-by-side with your form inputs.",
     "filtersToggle": "Filters",
-    "note": "Note"
+    "note": "Note",
+    "account": "Account"
   },
   "reports": {
     "title": "Reports",
@@ -468,6 +471,7 @@
     "previewExpenses": "Preview expenses"
   },
   "categories": {
+    "title": "Categories",
     "managerTitle": "Manage Categories",
     "newCategory": "New category",
     "editCategory": "Edit category",

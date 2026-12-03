@@ -154,6 +154,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Slide-over support drawer offering direct WhatsApp chat and an email
+ * support ticket form prefilled with workspace metadata.
+ *
+ * Connected to:
+ * - Rendered in `WorkspaceBlockedGate.vue`, `App.vue`, and `Settings.vue`.
+ * - Submits tickets via `useWorkspace().submitSupportRequest` (`src/stores/workspace.ts`)
+ *   and formats WhatsApp links via `buildWhatsappSupportUrl` (`src/lib/saas-types.ts`).
+ */
 import { computed, shallowRef, watch } from "vue";
 import { LifeBuoy, Mail, MessageCircle, Send } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -204,6 +213,7 @@ watch(
       contactEmail.value = auth.user.email ?? contactEmail.value;
       category.value = props.defaultTopic ?? "technical";
       subject.value = props.defaultSubject ?? "";
+      messageText.value = "";
       sent.value = false;
       errorMsg.value = "";
     }
@@ -229,6 +239,7 @@ const whatsappUrl = computed(() =>
 );
 
 async function sendTicket() {
+  if (busy.value) return;
   busy.value = true;
   errorMsg.value = "";
   sent.value = false;

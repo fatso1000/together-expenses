@@ -1,3 +1,8 @@
+/**
+ * Page object for the Reports & analytics view (`/#/reports` → `src/views/Reports.vue` in
+ * `src/main.ts`): timeframe tabs, custom date range inputs, CSV export, executive summary
+ * cards, baseline capital hub, and chart containers.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class ReportsPage {

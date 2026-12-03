@@ -96,6 +96,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Compact sidebar footer trigger and popup menu for account identity,
+ * cloud workspace switching, pending store invites, docs, and sign-in/out.
+ *
+ * Connected to:
+ * - Rendered in the sidebar footer of `App.vue`.
+ * - Coordinates `useAuth` (`src/stores/auth.ts`), `useWorkspace` (`src/stores/workspace.ts`),
+ *   and `useExpenses().hydrateFromCloudWorkspace` (`src/stores/expenses.ts`).
+ */
 import { computed, shallowRef, useTemplateRef, type Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -147,6 +156,7 @@ const { t } = useI18n();
 const menuRef = useTemplateRef<InstanceType<typeof Menu>>("menuRef");
 const creatingWorkspace = shallowRef(false);
 
+// --- Account Identity & Status Labels ---
 const isSignedIn = computed(
   () => auth.isAuthEnabled && auth.isAuthenticated,
 );
@@ -221,6 +231,7 @@ const triggerAriaLabel = computed(
   () => `${triggerTitle.value} · ${triggerSubtitle.value}`,
 );
 
+// --- Popup Menu Items Model ---
 const menuItems = computed<SidebarMenuOption[]>(() => {
   const items: SidebarMenuOption[] = [];
 
@@ -375,6 +386,7 @@ const menuItems = computed<SidebarMenuOption[]>(() => {
   return items;
 });
 
+// --- Workspace & Auth Actions ---
 function toggleMenu(event: Event) {
   menuRef.value?.toggle(event);
 }
@@ -388,10 +400,14 @@ async function openCreateProject(mode: "personal" | "business") {
 
 async function handleSwitchWorkspace(nextId: string) {
   if (!nextId || nextId === workspace.activeWorkspace?.id) return;
-  const loaded = await workspace.selectWorkspace(nextId);
-  if (loaded) {
-    store.hydrateFromCloudWorkspace(loaded);
-    store.message = t("workspace.switchedToast");
+  try {
+    const loaded = await workspace.selectWorkspace(nextId);
+    if (loaded) {
+      store.hydrateFromCloudWorkspace(loaded);
+      store.message = t("workspace.switchedToast");
+    }
+  } catch (reason) {
+    store.error = friendlyError(reason);
   }
 }
 
@@ -422,6 +438,7 @@ async function joinInvitedStore(invite: WorkspaceInvite) {
   }
 }
 
+// --- Styling Helpers ---
 function getItemClasses(item: SidebarMenuOption): string[] {
   const classes: string[] = [];
   if (item.disabled) {

@@ -81,6 +81,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Account cashflow bar chart and summary cards comparing Global outflow, NZ Account spend, and NZ savings deposits.
+ * Rendered by `Reports.vue` in Personal mode.
+ * Connects to `useExpenses` (`reportCredits`, `displayMoney`), `src/lib/finance.ts`, and `src/lib/charts.ts`.
+ */
 import { computed } from "vue";
 import { Bar } from "vue-chartjs";
 import type { ChartData, ChartOptions } from "chart.js";
@@ -103,6 +108,7 @@ const activeSavingsRecords = computed(() =>
   props.savingsRecords !== undefined ? props.savingsRecords : store.reportCredits,
 );
 
+// Split NZD outflows between the Global everyday account and the NZ savings account.
 const globalSpent = computed(() =>
   total(props.expenses.filter((e) => e.currency === "NZD" && e.accountId !== "nz")),
 );
@@ -120,6 +126,7 @@ const periodSavings = computed(() =>
 const netPosition = computed(() => periodSavings.value - totalPeriodSpent.value);
 const isNetPositive = computed(() => netPosition.value >= 0);
 
+// Wrap long translated bar labels into two lines so X-axis ticks stay horizontal on narrow screens.
 function wrapAxisLabel(label: string): string | string[] {
   const words = label.trim().split(/\s+/);
   if (words.length <= 2) return label;

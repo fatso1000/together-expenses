@@ -1,4 +1,10 @@
-/** Rejoin receipt columns by their position, rather than OCR block order. */
+/**
+ * Rejoins OCR word bounding boxes into left-to-right receipt rows by vertical center,
+ * preventing Tesseract block detection from splitting item names and right-aligned prices.
+ *
+ * Connected to:
+ * - Called by `createOcrSession().read` in `src/lib/ocr.ts` when `receiptLayout` is enabled.
+ */
 export interface OcrWord {
   text: string;
   bbox: { x0: number; x1: number; y0: number; y1: number };
@@ -21,6 +27,7 @@ export function receiptRows(words: OcrWord[]): string {
     ) {
       row.center =
         (row.center * row.words.length + center) / (row.words.length + 1);
+      row.height = Math.max(row.height, height);
       row.words.push(word);
     } else {
       rows.push({ center, height, words: [word] });

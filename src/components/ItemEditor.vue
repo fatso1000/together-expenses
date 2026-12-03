@@ -55,6 +55,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Manages the list of itemized purchase rows inside `ExpenseForm.vue`,
+ * including quick-adding from saved products with last-seen unit prices.
+ *
+ * Connected to:
+ * - Rendered by `ExpenseForm.vue` in itemized or receipt-scan mode.
+ * - Delegates each row to `PurchaseItemRow.vue` and reads price history via `src/lib/products.ts`.
+ */
 import { shallowRef } from "vue";
 import { Plus } from "lucide-vue-next";
 import Button from "primevue/button";

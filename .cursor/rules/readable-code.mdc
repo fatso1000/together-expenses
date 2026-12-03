@@ -1,0 +1,12 @@
+---
+description: Human-readable code, brief connected comments, and Vue/TypeScript/Firebase conventions for humans and AI
+alwaysApply: true
+---
+
+Follow `AGENTS.md` and `conductor/code_styleguides/human-readable-code.md` for every file you create or edit (Vue SFCs, composables, stores, `src/lib/`, Cloud Functions, `firestore.rules`, tests, and scripts):
+
+- **Write like a thoughtful human, not a code golfer.** Use named intermediate variables, early-return guard clauses, and explicit branches. Avoid nested ternaries, compressed one-liners, and unexplained regexes.
+- **Simplify only what is obvious** (dead code, true duplication, pointless wrappers). Do not trim clear, readable logic just to shrink line count.
+- **Add brief, connected comments:** include a short header comment in each code file explaining what it owns and which files it connects to, plus concise inline comments explaining *why* non-obvious rules exist and how they connect across files.
+- **Preserve Vue & UI rules (`conductor/code_styleguides/vue.md`):** `<template>` before `<script setup lang="ts">`, PrimeVue 5 controls, Tailwind CSS 4 utilities, and `en.json` / `es.json` parity.
+- **Verify changes** with `pnpm test` and `npx vue-tsc --noEmit` (many tests assert raw source text patterns).

@@ -121,6 +121,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Docs & Support route view (`/docs`): searchable mode-aware user documentation cards
+ * plus direct WhatsApp and email support drawer triggers.
+ *
+ * Connected to:
+ * - Reads mode from `src/stores/expenses.ts`, support contact config from `src/stores/workspace.ts`, and user email from `src/stores/auth.ts`.
+ * - Builds WhatsApp deep links with `buildWhatsappSupportUrl` (`src/lib/saas-types.ts`) and renders `SupportContactDrawer.vue`.
+ */
 import { computed, shallowRef } from "vue";
 import { BookOpen, LifeBuoy, Mail, MessageCircle } from "lucide-vue-next";
 import Button from "primevue/button";

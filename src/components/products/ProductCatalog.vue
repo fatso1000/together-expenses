@@ -316,6 +316,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal product catalog view: search/unit filters, quick price checker launch, product CRUD, duplicate merging, and price history.
+ * Rendered by `Products.vue` when in Personal mode.
+ * Connects to `useExpenses` (`saveProduct`, `removeProduct`, `mergeProducts`), `src/lib/products.ts`, `QuickCompare.vue`, and `ProductPrices.vue`.
+ */
 import { computed, shallowRef, ref } from "vue";
 import { RouterLink } from "vue-router";
 import {
@@ -347,6 +352,7 @@ import { t } from "@/lib/i18n";
 import QuickCompare from "@/components/products/QuickCompare.vue";
 import ProductPrices from "@/components/products/ProductPrices.vue";
 
+// --- Store & Local UI State ---
 const store = useExpenses();
 const comparing = shallowRef(false);
 const query = shallowRef("");
@@ -358,6 +364,8 @@ const expanded = shallowRef("");
 const removing = shallowRef("");
 const merging = shallowRef("");
 
+// --- Filtering & Derived Lists ---
+// Pre-normalize title + aliases once per catalog change so keystroke filtering stays fast.
 const indexedProducts = computed(() => {
   return store.products.map((product) => ({
     product,
@@ -389,6 +397,7 @@ const mergeOptions = computed(() => [
     .map((product) => ({ value: product.id, label: product.title })),
 ]);
 
+// --- Catalog Actions ---
 function add() {
   editing.value = { id: "", title: "", aliases: [], unit: "each" };
 }
@@ -408,6 +417,7 @@ async function run(action: () => Promise<void>) {
 async function save() {
   const product = editing.value;
   if (!product) return;
+
   await run(async () => {
     await store.saveProduct({
       ...product,
@@ -419,9 +429,12 @@ async function save() {
 }
 
 async function merge() {
-  if (!editing.value || !merging.value) return;
+  const sourceProduct = editing.value;
+  const targetProductId = merging.value;
+  if (!sourceProduct || !targetProductId) return;
+
   await run(async () => {
-    await store.mergeProducts(editing.value!.id, merging.value);
+    await store.mergeProducts(sourceProduct.id, targetProductId);
     editing.value = null;
     merging.value = "";
   });

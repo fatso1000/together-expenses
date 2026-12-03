@@ -1,3 +1,12 @@
+/**
+ * App mode isolation (`personal` vs `business`): navigation items, allowed routes,
+ * terminology keys, business category definitions, and starter business presets.
+ *
+ * Connected to:
+ * - Consumed by `src/stores/expenses.ts` (`modeConfig`), `src/router/index.ts` (route guards),
+ *   `src/App.vue` (sidebar & mobile dock), and `src/composables/useOnboardingSetup.ts`.
+ * - Protected by `tests/settings-navigation.test.ts` and `tests/modes-and-regions.test.ts`.
+ */
 import type {
   AppMode,
   BusinessType,
@@ -211,6 +220,8 @@ export interface ModeConfig {
   };
 }
 
+// Personal and Business modes expose disjoint navigation and route sets so personal
+// budgeting views never leak into a shop workspace and vice versa.
 export const MODE_CONFIG: Record<AppMode, ModeConfig> = {
   personal: {
     mode: "personal",

@@ -1,3 +1,11 @@
+/**
+ * Auth adapter contracts (`AuthUser`, `AuthStatus`, `AuthProviderAdapter`) shared by
+ * guest and Firebase auth providers.
+ *
+ * Connected to:
+ * - Implemented by `src/lib/auth/local-guest-provider.ts` and `firebase-auth-template.ts`.
+ * - Consumed by `src/stores/auth.ts`, `src/stores/workspace.ts`, and `src/lib/saas-types.ts`.
+ */
 import type { PlatformRole } from "@/lib/saas-types";
 
 export type AuthProviderKind = "guest" | "firebase";

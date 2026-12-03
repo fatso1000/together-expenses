@@ -1,19 +1,27 @@
 #!/usr/bin/env node
 /**
- * Grants or revokes the `platformOwner` custom claim for a Firebase Auth user
- * so they can access the Platform Owner Backoffice (`/admin`) and Owner-Supported
- * Managed AI controls.
+ * Grants or revokes the `platformOwner` custom claim and `users/{uid}.platformRole`
+ * for a Firebase Auth user so they can access the Platform Owner Backoffice (`/admin`)
+ * and Owner-Supported Managed AI controls.
  *
- * Usage:
+ * When to run: Manually by a project operator when provisioning or revoking a platform owner.
+ * Prerequisites: `GOOGLE_APPLICATION_CREDENTIALS` pointing to a Firebase service-account JSON,
+ * and `functions/node_modules` installed (`firebase-admin` is resolved from `functions/package.json`).
+ * Example:
  *   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json \
  *     node scripts/set-platform-owner.mjs owner@yourdomain.com
- *
  * To revoke:
- *   node scripts/set-platform-owner.mjs owner@yourdomain.com --revoke
+ *   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json \
+ *     node scripts/set-platform-owner.mjs owner@yourdomain.com --revoke
+ *
+ * Connects to:
+ * - `firestore.rules` (`isPlatformOwner()` checks `platformOwner == true` or `platformRole == 'platform_owner'`).
+ * - `src/stores/workspace.ts` and `src/main.ts` (`/admin` route guard for `src/views/AdminBackoffice.vue`).
  */
 import { createRequire } from "node:module";
 import process from "node:process";
 
+// Resolve `firebase-admin` from `functions/package.json` since the root app only uses the client SDK.
 const requireFromFunctions = createRequire(
   new URL("../functions/package.json", import.meta.url),
 );
@@ -37,12 +45,14 @@ const db = getFirestore();
 const user = await auth.getUserByEmail(email.trim().toLowerCase());
 const platformOwner = !revoke;
 
+// Preserve existing custom claims while updating platform owner flags checked by `firestore.rules`.
 await auth.setCustomUserClaims(user.uid, {
   ...(user.customClaims ?? {}),
   platformOwner,
   platformRole: platformOwner ? "platform_owner" : "user",
 });
 
+// Mirror `platformRole` into the Firestore user directory so `/admin` and profile reads stay in sync.
 await db.collection("users").doc(user.uid).set(
   {
     uid: user.uid,

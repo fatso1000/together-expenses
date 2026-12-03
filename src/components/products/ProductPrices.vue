@@ -68,6 +68,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Expandable price-history panel for a product, grouped by compatible measure family (weight, volume, count).
+ * Rendered by `ProductCatalog.vue` when a product row is expanded; allows side-by-side comparison with another product.
+ * Connects to `priceHistory` in `src/lib/products.ts` and `useExpenses` for currency display.
+ */
 import { computed, shallowRef } from "vue";
 import Select from "primevue/select";
 import type { Product, Expense } from "@/lib/types";
@@ -111,6 +116,7 @@ const history = computed(() => {
   );
 });
 
+// Group price records by measure family (e.g. kg vs L vs each) so unit prices stay apples-to-apples.
 const groups = computed(() => {
   const families = [...new Set(history.value.map((row) => row.family))];
   return families.map((family) => {

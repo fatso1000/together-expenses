@@ -1,3 +1,8 @@
+/**
+ * E2E spec for Reports & Visual Analytics (`/#/reports` → `src/views/Reports.vue` in
+ * `src/main.ts`): summary KPI cards, baseline capital hub, timeframe & custom date
+ * filtering, all four analytical charts, and CSV report export.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { ReportsPage } from "../pages/ReportsPage";
 

@@ -21,6 +21,12 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Backward-compatible re-export wrapper for `@/components/cards/TotalCard.vue`.
+ *
+ * Connected to:
+ * - Forwards props and PrimeVue Card slots directly to `src/components/cards/TotalCard.vue`.
+ */
 import TotalCard, { type TotalCardProps } from "@/components/cards/TotalCard.vue";
 
 defineProps<TotalCardProps>();

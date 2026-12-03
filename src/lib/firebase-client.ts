@@ -1,3 +1,11 @@
+/**
+ * Singleton Firebase App and Firestore initialization with multi-tab IndexedDB
+ * offline persistence.
+ *
+ * Connected to:
+ * - Used by `src/lib/workspace-cloud.ts`, `src/lib/cloud.ts`, and
+ *   `src/lib/auth/firebase-auth-template.ts`.
+ */
 import { getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
   getFirestore,

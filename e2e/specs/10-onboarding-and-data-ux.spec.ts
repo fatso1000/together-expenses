@@ -1,3 +1,8 @@
+/**
+ * E2E spec for first-run onboarding and data settings UX (`/` intro → `/onboarding`
+ * `src/views/Onboarding.vue` and `/settings/data` `src/views/settings/DataSettings.vue` in
+ * `src/main.ts`): fresh-install wizard, `?connect=` link detection, and live key validation.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 
 const SAMPLE_VALID_KEY = "a".repeat(58) + "9876fe";

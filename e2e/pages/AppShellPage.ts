@@ -1,3 +1,8 @@
+/**
+ * Page object for the global app shell in `src/App.vue`: sidebar navigation, language/theme
+ * controls, period/currency toolbar, global "Add expense" button, and toast notifications.
+ * Connects to all hash routes configured in `src/main.ts`.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class AppShellPage {

@@ -1,3 +1,11 @@
+/**
+ * Touch-swipe gesture recognizer for opening and closing the mobile sidebar drawer.
+ *
+ * Persistence: Ephemeral DOM listener state only (no localStorage or Firestore).
+ * Connected to:
+ * - Consumed by `src/App.vue` (`useSidebarSwipe`) to toggle the mobile `Sidebar` drawer.
+ * - `evaluateSidebarSwipeGesture` is unit-tested in `tests/mobile-dock-and-sidebar-swipe.test.ts`.
+ */
 import { onBeforeUnmount, onMounted, type Ref } from "vue";
 
 export type SwipeAction = "open" | "close" | "none";
@@ -21,6 +29,7 @@ export interface UseSidebarSwipeOptions {
 }
 
 const DEFAULT_SWIPE_THRESHOLD_PX = 56;
+// Require horizontal delta to exceed 1.4x vertical delta so diagonal page scrolls don't open the drawer.
 const DEFAULT_HORIZONTAL_AXIS_RATIO = 1.4;
 
 /**
@@ -56,6 +65,8 @@ export function evaluateSidebarSwipeGesture(
   return "none";
 }
 
+// Skip swipe-to-open inside editable fields or horizontally scrollable tables/tabs
+// so normal text selection and table panning never fight the sidebar gesture.
 function isInteractiveOrScrollableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;

@@ -1,3 +1,8 @@
+/**
+ * Source-text UI governance tests for `src/views/Dashboard.vue`, `TotalCard.vue`, and `src/styles.css`.
+ * Guards migration of the monthly summary section from legacy `.report-stats`/`.panel` classes
+ * to PrimeVue `<Card>` slots, `.p-card` border tokens, and outlined card variants.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

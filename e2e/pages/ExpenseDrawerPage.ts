@@ -1,3 +1,8 @@
+/**
+ * Page object for the global expense drawer (`src/components/ExpenseForm.vue` mounted in
+ * `src/App.vue`): quick amount entry, itemized line editor, inline category creator modal,
+ * and account selection.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class ExpenseDrawerPage {

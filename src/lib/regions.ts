@@ -1,3 +1,10 @@
+/**
+ * Regional tax, currency, locale, and financial-year presets (NZ launch default).
+ *
+ * Connected to:
+ * - Used by `src/lib/storage.ts` (`defaultProfile`), `src/lib/types.ts` (`RegionCode`),
+ *   and onboarding/settings views for NZ 15% GST defaults.
+ */
 export type RegionCode = "NZ" | "AU" | "US" | "AR" | (string & {});
 
 export interface RegionTaxConfig {

@@ -1,3 +1,12 @@
+/**
+ * Business finance calculations: NZ GST (15%), P&L Lite, daily break-even,
+ * stock valuation, supplier reorder lists, till close math, and IRD GST periods.
+ *
+ * Connected to:
+ * - Called by `src/stores/expenses.ts` (derived business KPIs), `SalesView.vue`,
+ *   `BusinessReportsView.vue`, `ProductsView.vue`, and `src/lib/demo-data.ts`.
+ * - Uses integer cents and date helpers from `src/lib/finance.ts` and types from `src/lib/types.ts`.
+ */
 import type {
   DailyClose,
   Expense,
@@ -35,7 +44,8 @@ export function calculateGst(
 
 export function saleItemsTotal(items: SaleItem[]): number {
   return items.reduce((sum, item) => {
-    const gross = Math.round(item.unitPrice * item.quantity);
+    // Scale fractional quantities by 1000 before dividing to match `lineTotal` (`src/lib/purchases.ts`).
+    const gross = Math.round((item.unitPrice * Math.round(item.quantity * 1000)) / 1000);
     const discount = item.discount ?? 0;
     return sum + Math.max(0, gross - discount);
   }, 0);
@@ -44,7 +54,7 @@ export function saleItemsTotal(items: SaleItem[]): number {
 export function saleItemsCostTotal(items: SaleItem[]): number {
   return items.reduce((sum, item) => {
     const cost = item.unitCost ?? 0;
-    return sum + Math.round(cost * item.quantity);
+    return sum + Math.round((cost * Math.round(item.quantity * 1000)) / 1000);
   }, 0);
 }
 
@@ -119,6 +129,7 @@ export function calculateBusinessPnL(input: {
   let itemizedCogsCents = 0;
 
   for (const sale of input.sales) {
+    if (sale.currency && sale.currency !== "NZD") continue;
     grossRevenueCents += sale.amount;
     revenueByMethod[sale.paymentMethod] =
       (revenueByMethod[sale.paymentMethod] ?? 0) + sale.amount;
@@ -138,7 +149,10 @@ export function calculateBusinessPnL(input: {
       if (sale.gstAmount !== undefined) {
         gstCollectedCents += sale.gstAmount;
       } else if (sale.gstIncluded !== false) {
-        gstCollectedCents += calculateGst(sale.amount, rate, inclusive);
+        // Stored `sale.amount` is always gross cash collected, so legacy records without
+        // explicit `gstAmount` extract inclusive GST (`3/23` at 15%).
+        const fallbackInclusive = sale.gstIncluded === true ? true : inclusive;
+        gstCollectedCents += calculateGst(sale.amount, rate, fallbackInclusive);
       }
     }
   }
@@ -147,12 +161,22 @@ export function calculateBusinessPnL(input: {
   let operatingExpensesCents = 0;
   let unpaidPayablesCents = 0;
   let gstPaidCents = 0;
+  let nzdSalesCount = 0;
+  let nzdExpensesCount = 0;
+
+  for (const sale of input.sales) {
+    if (!sale.currency || sale.currency === "NZD") nzdSalesCount += 1;
+  }
 
   for (const expense of input.expenses) {
+    if (expense.currency && expense.currency !== "NZD") continue;
+    nzdExpensesCount += 1;
+    // Respect explicit `expenseType`; only infer COGS from category name when unset.
     const isCogs =
       expense.expenseType === "cogs" ||
-      expense.category.toLowerCase().includes("stock") ||
-      expense.category.toLowerCase().includes("inventory");
+      (expense.expenseType === undefined &&
+        (expense.category.toLowerCase().includes("stock") ||
+          expense.category.toLowerCase().includes("inventory")));
     if (isCogs) {
       expenseCogsCents += expense.amount;
     } else {
@@ -167,16 +191,18 @@ export function calculateBusinessPnL(input: {
       if (expense.gstAmount !== undefined) {
         gstPaidCents += expense.gstAmount;
       } else if (expense.gstIncluded !== false) {
-        gstPaidCents += calculateGst(expense.amount, rate, inclusive);
+        const fallbackInclusive = expense.gstIncluded === true ? true : inclusive;
+        gstPaidCents += calculateGst(expense.amount, rate, fallbackInclusive);
       }
     }
   }
 
-  // Use stock/COGS expenses as cash-basis COGS when larger than itemized cost, or itemized COGS when stock purchases weren't logged in this period
-  const cogsCents = expenseCogsCents > 0 ? expenseCogsCents : itemizedCogsCents;
-  const totalExpensesCents = expenseCogsCents + operatingExpensesCents;
+  // Prefer itemized sale COGS (`costTotal`) when recorded so partial restock purchases
+  // never mask true cost of goods sold; fall back to cash-basis COGS expenses otherwise.
+  const cogsCents = itemizedCogsCents > 0 ? itemizedCogsCents : expenseCogsCents;
+  const totalExpensesCents = cogsCents + operatingExpensesCents;
   const grossProfitCents = grossRevenueCents - cogsCents;
-  const netProfitCents = grossRevenueCents - totalExpensesCents;
+  const netProfitCents = grossProfitCents - operatingExpensesCents;
 
   const grossMarginPercent =
     grossRevenueCents > 0
@@ -203,8 +229,8 @@ export function calculateBusinessPnL(input: {
     gstCollectedCents,
     gstPaidCents,
     netGstPayableCents: gstCollectedCents - gstPaidCents,
-    salesCount: input.sales.length,
-    expensesCount: input.expenses.length,
+    salesCount: nzdSalesCount,
+    expensesCount: nzdExpensesCount,
     revenueByMethod,
   };
 }
@@ -224,13 +250,16 @@ export function calculateDailyBreakEven(
   const monthlyOverheadCents = totalFrequentMonthly(frequentPayments);
   const days = Math.max(1, tradingDaysPerMonth);
   const dailyOverheadCents = Math.round(monthlyOverheadCents / days);
-  // Fall back to 100% margin (covers direct fixed overhead) if no margin history yet
+  // Fall back to 100% margin only when there is no sales history yet (`null`).
+  // Use the real positive margin even when <10%; if margin is <= 0%, break-even is unreachable (0 target).
   const effectiveMargin =
-    grossMarginPercent !== null && grossMarginPercent >= 10 && grossMarginPercent <= 100
-      ? grossMarginPercent
-      : 100;
+    grossMarginPercent === null
+      ? 100
+      : grossMarginPercent > 0
+        ? Math.min(100, grossMarginPercent)
+        : 0;
   const dailyRevenueTargetCents =
-    dailyOverheadCents > 0
+    dailyOverheadCents > 0 && effectiveMargin > 0
       ? Math.round((dailyOverheadCents * 100) / effectiveMargin)
       : 0;
 
@@ -474,9 +503,14 @@ export function getNzGstPeriodRange(
   };
 }
 
+// Matches optional leading whitespace + spreadsheet formula characters (=, +, -, @, tab, CR)
+// matching `src/lib/finance.ts` so spreadsheet formula injection cannot bypass via leading spaces.
+const CSV_FORMULA_PREFIX_RE = /^[\s]*[=+\-@\t\r]/;
+const CSV_NEEDS_QUOTES_RE = /[",\r\n]/;
+
 function escapeCsvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  const safe = CSV_FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
+  return CSV_NEEDS_QUOTES_RE.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function buildSalesCsv(sales: SaleEntry[]): string {
@@ -506,7 +540,7 @@ export function buildSalesCsv(sales: SaleEntry[]): string {
       .map(escapeCsvCell)
       .join(","),
   );
-  return [header.join(","), ...rows].join("\n");
+  return `\uFEFF${[header.join(","), ...rows].join("\r\n")}`;
 }
 
 export function buildPnLCsv(
@@ -535,10 +569,10 @@ export function buildPnLCsv(
     ["GST Paid (NZD)", (pnl.gstPaidCents / 100).toFixed(2)],
     ["Net GST Payable to IRD (NZD)", (pnl.netGstPayableCents / 100).toFixed(2)],
   ];
-  return [
+  return `\uFEFF${[
     "Metric,Value",
     ...rows.map(([k, v]) => `${escapeCsvCell(k)},${escapeCsvCell(v)}`),
-  ].join("\n");
+  ].join("\r\n")}`;
 }
 
 export function buildStockValuationCsv(products: Product[]): string {
@@ -575,5 +609,5 @@ export function buildStockValuationCsv(products: Product[]): string {
         .map(escapeCsvCell)
         .join(",");
     });
-  return [header.join(","), ...rows].join("\n");
+  return `\uFEFF${[header.join(","), ...rows].join("\r\n")}`;
 }

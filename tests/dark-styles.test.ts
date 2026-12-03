@@ -1,3 +1,8 @@
+/**
+ * Source-text CSS theme contract tests for `src/styles.css`.
+ * Guards obsidian dark mode `:root` CSS variables (`#0b1412`, `#e2ede8`, glass tokens)
+ * and ensures dark default styling on `.total-card`, `.error-note`, and `.success-note`.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

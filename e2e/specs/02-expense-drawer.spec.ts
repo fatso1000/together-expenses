@@ -1,3 +1,8 @@
+/**
+ * E2E spec for the global expense drawer (`src/components/ExpenseForm.vue` mounted in
+ * `src/App.vue`): quick-amount and NZ Savings expenses, future-date validation, itemized
+ * purchases with receipt discounts, and inline custom category creation.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { AppShellPage } from "../pages/AppShellPage";
 import { ExpenseDrawerPage } from "../pages/ExpenseDrawerPage";

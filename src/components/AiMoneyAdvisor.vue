@@ -325,6 +325,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * On-demand AI financial advisor card for weekly pacing, savings, bill
+ * audits, and overall budget health checks.
+ *
+ * Connected to:
+ * - Rendered on `Dashboard.vue` (Personal mode).
+ * - Reads budget/expense context from `useExpenses` (`src/stores/expenses.ts`) and `src/lib/finance.ts`.
+ * - Calls `analyzeExpensesWithGemma` (`src/lib/ollama.ts`) and `checkAiConnection` (`src/lib/ai-provider.ts`).
+ */
 import { ref, shallowRef, computed, onMounted } from "vue";
 import { RouterLink } from "vue-router";
 import {
@@ -359,6 +368,7 @@ import Tag from "primevue/tag";
 import ChevronDown from "@primeicons/vue/chevron-down";
 import ChevronUp from "@primeicons/vue/chevron-up";
 
+// --- Store & Local State ---
 const store = useExpenses();
 
 const providerInfo = ref(getActiveProviderDisplay());
@@ -370,7 +380,9 @@ const analysis = ref<AiFinancialAnalysis | null>(null);
 const analysisError = shallowRef("");
 const showSetupGuide = shallowRef(false);
 
+// --- Derived Budget Pacing ---
 const daysRemaining = computed(() => {
+  // Anchor at local noon so DST shifts never skew whole-day rounding.
   const now = new Date(`${today()}T12:00:00`).getTime();
   const end = new Date(`${store.weekEnd}T12:00:00`).getTime();
   const diffDays = Math.round((end - now) / (1000 * 60 * 60 * 24)) + 1;
@@ -382,6 +394,7 @@ const dailyAllowance = computed(() => {
   return Math.round((store.weeklyLimit - store.weekTotal) / daysRemaining.value);
 });
 
+// --- AI Connection & Analysis ---
 async function refreshStatus() {
   providerInfo.value = getActiveProviderDisplay();
   if (!providerInfo.value.isLocal || !providerInfo.value.ready) return;

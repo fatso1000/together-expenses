@@ -1,3 +1,12 @@
+/**
+ * Multi-tenant Firestore client and Cloud Functions v2 RPC bridge for authenticated
+ * Personal and Business workspaces, team invites, billing, and Platform Owner controls.
+ *
+ * Connected to:
+ * - Called by `src/stores/workspace.ts`, `src/stores/expenses.ts`, `src/lib/ai-provider.ts`,
+ *   and admin/team/billing views.
+ * - Security rules and backend handlers live in `firestore.rules` and `functions/src/`.
+ */
 import {
   collection,
   doc,
@@ -17,6 +26,7 @@ import {
 } from "firebase/firestore";
 import { getFirebaseApp, getSharedFirestore } from "@/lib/firebase-client";
 import type { AppData, AppMode, BusinessSize } from "@/lib/types";
+import { formatIsoDate } from "@/lib/finance";
 import { emptyData, parseBackup } from "@/lib/storage";
 import {
   DEFAULT_GRACE_DAYS,
@@ -64,12 +74,17 @@ const SUBCOLLECTION_KINDS = [
 
 type SubcollectionKind = (typeof SUBCOLLECTION_KINDS)[number];
 
+// Must stay below Firestore's 500-op `writeBatch` limit across `pushWorkspaceAppData`.
 const BATCH_LIMIT = 350;
 
 function db(override?: Firestore): Firestore {
   return override ?? getSharedFirestore();
 }
 
+/**
+ * Calls a Firebase Cloud Functions v2 HTTPS callable in `australia-southeast1`
+ * (aligned with `functions/src/index.ts` and `setGlobalOptions({ region })`).
+ */
 export async function callCloudFunction<TReq, TRes>(
   name: string,
   payload: TReq,
@@ -161,10 +176,8 @@ export async function upsertUserProfile(
       email: params.email || existing.email,
       displayName: params.displayName || existing.displayName,
       emailVerified: params.emailVerified,
-      platformRole:
-        params.platformRole === "platform_owner"
-          ? "platform_owner"
-          : existing.platformRole ?? "user",
+      // Mirror the live verified token claim rather than preserving a stale Firestore admin flag.
+      platformRole: params.platformRole,
       memberships,
       lastLoginAt: now,
     };
@@ -195,6 +208,20 @@ export async function upsertUserProfile(
   };
   await setDoc(ref, created);
   return created;
+}
+
+function defaultMaxUsersForPlan(planId?: string): number {
+  if (planId === "multi-site") return 30;
+  if (planId === "growth-shop") return 15;
+  if (planId === "solo") return 2;
+  return 5;
+}
+
+function defaultMaxProductsForPlan(planId?: string): number {
+  if (planId === "multi-site") return 15000;
+  if (planId === "growth-shop") return 3500;
+  if (planId === "solo") return 250;
+  return 1000;
 }
 
 export async function createCloudWorkspace(
@@ -239,13 +266,15 @@ export async function createCloudWorkspace(
 
   const trialDays = params.trialDays ?? DEFAULT_TRIAL_DAYS;
   const trialEndsAt = now + trialDays * 24 * 60 * 60 * 1000;
-  const nextInvoiceDate = new Date(trialEndsAt).toISOString().slice(0, 10);
-  const lifecycleStatus: WorkspaceLifecycleStatus =
-    mode === "business"
-      ? params.isPlatformOwner
-        ? "active"
-        : resolveInitialBusinessLifecycle(params.businessModePolicy, trialDays)
-      : "active";
+  const nextInvoiceDate = formatIsoDate(new Date(trialEndsAt));
+
+  let lifecycleStatus: WorkspaceLifecycleStatus = "active";
+  if (mode === "business" && !params.isPlatformOwner) {
+    lifecycleStatus = resolveInitialBusinessLifecycle(
+      params.businessModePolicy,
+      trialDays,
+    );
+  }
 
   const businessSize =
     params.businessSize ?? params.initialData.profile?.businessSize ?? "small";
@@ -303,15 +332,15 @@ export async function createCloudWorkspace(
     managedAi: {
       enabled: false,
       provider: "gemini",
-      model: "gemini-3.5-flash-lite",
-      monthlyRequestLimit: Math.max(300, params.includedAiRequests ?? 300),
-      monthlyTokenLimit: Math.max(300, params.includedAiRequests ?? 300) * 2000,
+      model: "gemini-2.5-flash",
+      monthlyRequestLimit: Math.max(0, params.includedAiRequests ?? 0),
+      monthlyTokenLimit: Math.max(0, params.includedAiRequests ?? 0) * 2000,
       extraMonthlyFeeCents: 0,
     },
     quotas: {
-      maxUsers: params.maxUsers ?? (params.planId === "multi-site" ? 30 : params.planId === "growth-shop" ? 15 : 5),
-      maxProducts: params.maxProducts ?? (params.planId === "multi-site" ? 15000 : params.planId === "growth-shop" ? 3500 : 1000),
-      maxMonthlyAiRequests: Math.max(300, params.includedAiRequests ?? 300),
+      maxUsers: params.maxUsers ?? defaultMaxUsersForPlan(params.planId),
+      maxProducts: params.maxProducts ?? defaultMaxProductsForPlan(params.planId),
+      maxMonthlyAiRequests: Math.max(0, params.includedAiRequests ?? 0),
     },
     stats: {
       memberCount: 1,
@@ -371,9 +400,9 @@ export async function createCloudWorkspace(
 }
 
 /**
- * Loads a cloud workspace's operational data using scalable subcollection queries.
- * Expenses & sales are windowed around recent activity + active month so medium
- * businesses with 20K+ historical transactions stay fast and low-read.
+ * Loads a cloud workspace's operational data from its Firestore subcollections.
+ * Reads all operational records so account balances, all-time P&L, reports, and
+ * diffed deletions (`pushWorkspaceAppData`) never silently truncate past 400 rows.
  */
 export async function loadWorkspaceAppData(
   workspaceId: string,
@@ -384,25 +413,36 @@ export async function loadWorkspaceAppData(
   },
 ): Promise<AppData> {
   const firestore = db(options?.database);
-  const next = emptyData();
-
   const settingsSnap = await getDoc(
     doc(firestore, "workspaces", workspaceId, "meta", "settings"),
   );
-  if (settingsSnap.exists()) {
-    Object.assign(next, settingsSnap.data());
+  const settingsData = settingsSnap.exists()
+    ? (settingsSnap.data() as Record<string, unknown>)
+    : null;
+  const detectedMode =
+    (settingsData?.profile as { mode?: string } | undefined)?.mode === "business"
+      ? "business"
+      : "personal";
+  // Seed `emptyData` with the workspace's true mode so Business stores without an explicit
+  // `accountsList` in `meta/settings` receive Business defaults rather than Personal `global`/`nz`.
+  const next = emptyData(detectedMode);
+  if (settingsData) {
+    Object.assign(next, settingsData);
+    if (
+      detectedMode === "business" &&
+      (!Array.isArray(settingsData.accountsList) || settingsData.accountsList.length === 0)
+    ) {
+      next.accountsList = emptyData("business").accountsList;
+    }
   }
 
-  const readSub = async <T>(kind: SubcollectionKind, maxDocs?: number): Promise<T[]> => {
+  const readSub = async <T>(kind: SubcollectionKind, orderedByDate = false): Promise<T[]> => {
     const colRef = collection(firestore, "workspaces", workspaceId, kind);
-    const q = maxDocs
-      ? query(colRef, orderBy("date", "desc"), limit(maxDocs))
-      : colRef;
+    const q = orderedByDate ? query(colRef, orderBy("date", "desc")) : colRef;
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as T);
   };
 
-  const maxTransactional = options?.fullExport ? undefined : 400;
   const [
     products,
     shops,
@@ -421,10 +461,10 @@ export async function loadWorkspaceAppData(
     readSub("savingsRecords"),
     readSub("incomes"),
     readSub("goals"),
-    readSub("expenses", maxTransactional),
-    readSub("sales", maxTransactional),
-    readSub("stockMovements", maxTransactional),
-    readSub("dailyCloses", options?.fullExport ? undefined : 90),
+    readSub("expenses", true),
+    readSub("sales", true),
+    readSub("stockMovements", true),
+    readSub("dailyCloses", true),
   ]);
 
   next.products = products as AppData["products"];
@@ -442,14 +482,16 @@ export async function loadWorkspaceAppData(
 }
 
 /**
- * Persists only changed subcollection documents in chunked write batches (<=350 ops)
- * to minimize Firestore write costs and support medium-sized catalogs/restores.
+ * Persists changed subcollection documents in chunked write batches (<=350 ops).
+ * When `options.fullReplace` is true (used by backup restore / full wipe), inspects
+ * existing Firestore doc IDs directly so no stale remote documents remain behind.
  */
 export async function pushWorkspaceAppData(
   workspaceId: string,
   nextData: AppData,
   previousData?: AppData,
   database?: Firestore,
+  options?: { fullReplace?: boolean },
 ): Promise<void> {
   const firestore = db(database);
   const ops: Array<{
@@ -471,12 +513,6 @@ export async function pushWorkspaceAppData(
     updatedAt: Date.now(),
   };
 
-  ops.push({
-    type: "set",
-    ref: doc(firestore, "workspaces", workspaceId, "meta", "settings"),
-    data: settingsPayload,
-  });
-
   for (const kind of SUBCOLLECTION_KINDS) {
     const nextList = ((nextData[kind] ?? []) as Array<{ id: string }>);
     const prevList = ((previousData?.[kind] ?? []) as Array<{ id: string }>);
@@ -486,7 +522,7 @@ export async function pushWorkspaceAppData(
     for (const item of nextList) {
       nextIds.add(item.id);
       const serialized = JSON.stringify(item);
-      if (prevMap.get(item.id) !== serialized) {
+      if (options?.fullReplace || prevMap.get(item.id) !== serialized) {
         ops.push({
           type: "set",
           ref: doc(firestore, "workspaces", workspaceId, kind, item.id),
@@ -495,7 +531,17 @@ export async function pushWorkspaceAppData(
       }
     }
 
-    if (previousData) {
+    if (options?.fullReplace) {
+      const remoteSnap = await getDocs(collection(firestore, "workspaces", workspaceId, kind));
+      for (const remoteDoc of remoteSnap.docs) {
+        if (!nextIds.has(remoteDoc.id)) {
+          ops.push({
+            type: "delete",
+            ref: remoteDoc.ref,
+          });
+        }
+      }
+    } else if (previousData) {
       for (const prevItem of prevList) {
         if (!nextIds.has(prevItem.id)) {
           ops.push({
@@ -506,6 +552,13 @@ export async function pushWorkspaceAppData(
       }
     }
   }
+
+  // Write `meta/settings` last so multi-batch restores commit settings only after record chunks succeed.
+  ops.push({
+    type: "set",
+    ref: doc(firestore, "workspaces", workspaceId, "meta", "settings"),
+    data: settingsPayload,
+  });
 
   for (let offset = 0; offset < ops.length; offset += BATCH_LIMIT) {
     const chunk = ops.slice(offset, offset + BATCH_LIMIT);
@@ -935,8 +988,15 @@ export async function createSupportTicketDirect(
   database?: Firestore,
 ): Promise<SupportTicket> {
   const now = Date.now();
+  // Strip undefined optional fields (`workspaceId`, `workspaceName`) because Firestore rejects `undefined`.
   const record: SupportTicket = {
-    ...ticket,
+    ...(ticket.workspaceId !== undefined ? { workspaceId: ticket.workspaceId } : {}),
+    ...(ticket.workspaceName !== undefined ? { workspaceName: ticket.workspaceName } : {}),
+    userUid: ticket.userUid,
+    userEmail: ticket.userEmail,
+    subject: ticket.subject,
+    category: ticket.category,
+    message: ticket.message,
     id: crypto.randomUUID(),
     status: "open",
     createdAt: now,

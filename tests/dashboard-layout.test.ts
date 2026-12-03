@@ -1,3 +1,8 @@
+/**
+ * Unit tests for `src/lib/dashboard-layout.ts` widget ordering and background presets.
+ * Verifies widget list normalization/reordering, the invariant keeping at least one widget visible,
+ * and CSS gradient + optional SVG grain construction via `buildAppBackgroundStyle`.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

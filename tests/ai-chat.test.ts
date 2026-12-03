@@ -1,3 +1,8 @@
+/**
+ * Unit tests for `src/lib/ai-chat.ts` prompt personas, JSON response parsing, and Ollama client.
+ * Guards Frugal/Balanced/Growth system prompts, markdown-fence stripping, plain-text fallback,
+ * and pre-network interception of off-topic queries via `src/lib/spending-knowledge.ts`.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

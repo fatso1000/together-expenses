@@ -91,6 +91,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal dashboard summary card showing weekly safe-to-spend balance,
+ * reserved bills/goals, and financial runway.
+ *
+ * Connected to:
+ * - Rendered on `Dashboard.vue` in Personal mode and links to `/plan` (`PlanView.vue`).
+ * - Reads derived `safeToSpend`, `runwayMonths`, and `goals` from `useExpenses` (`src/stores/expenses.ts`).
+ */
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { ChevronRight, Compass } from "lucide-vue-next";

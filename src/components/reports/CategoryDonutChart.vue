@@ -55,6 +55,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Interactive doughnut chart and category breakdown grid with hover/click selection synced to the center readout.
+ * Rendered by `Reports.vue` to inspect category spend shares.
+ * Connects to `useExpenses`, `categoryTotals` (`src/lib/finance.ts`), `src/lib/category-style.ts`, and `src/lib/charts.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import { Doughnut } from "vue-chartjs";
 import type { ChartData, ChartOptions } from "chart.js";

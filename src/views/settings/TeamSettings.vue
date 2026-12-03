@@ -103,6 +103,7 @@
                   optionLabel="label"
                   optionValue="value"
                   size="small"
+                  :disabled="teamActionBusy"
                   @update:modelValue="(nextRole) => updateRole(data.uid, nextRole)"
                 />
                 <Tag
@@ -122,8 +123,9 @@
                   variant="text"
                   size="small"
                   rounded
+                  :disabled="teamActionBusy"
                   :aria-label="t('common.delete')"
-                  @click="removeStaff(data.uid)"
+                  @click="confirmRemoveStaff(data.uid, data.displayName || data.email)"
                 >
                   <Trash2 :size="14" />
                 </Button>
@@ -162,7 +164,8 @@
                 severity="danger"
                 variant="text"
                 size="small"
-                @click="workspace.revokeInvite(inv.id)"
+                :disabled="teamActionBusy"
+                @click="handleRevokeInvite(inv.id)"
               >
                 {{ t("team.revokeInvite") }}
               </Button>
@@ -215,6 +218,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Team & Access settings view (`/settings/team`): invites staff/managers/admins,
+ * updates member roles, revokes pending invites, and displays the store audit log.
+ *
+ * Connected to:
+ * - Reads members, invites, quotas, and audit logs from `src/stores/workspace.ts`.
+ * - Enforces `manage_team` permission (`src/lib/saas-types.ts`) and verified-auth state (`src/stores/auth.ts`).
+ */
 import { computed, shallowRef } from "vue";
 import { History, Trash2, UserPlus, Users } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -225,6 +236,7 @@ import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import Select from "primevue/select";
 import Tag from "primevue/tag";
+import { useConfirm } from "primevue/useconfirm";
 import { useAuth } from "@/stores/auth";
 import { useWorkspace } from "@/stores/workspace";
 import { useExpenses, friendlyError } from "@/stores/expenses";
@@ -234,15 +246,20 @@ import { useI18n } from "@/lib/i18n";
 const auth = useAuth();
 const workspace = useWorkspace();
 const store = useExpenses();
+const confirm = useConfirm();
 const { t } = useI18n();
 
 const inviteEmail = shallowRef("");
 const inviteRole = shallowRef<StoreRole>("staff");
+const teamActionBusy = shallowRef(false);
 
+// --- Permissions & Pending Invites ---
 const canManage = computed(
   () =>
     auth.isAuthenticated &&
+    !auth.needsEmailVerification &&
     Boolean(workspace.activeWorkspace) &&
+    !workspace.isWriteBlocked &&
     workspace.can("manage_team"),
 );
 
@@ -257,6 +274,7 @@ const roleOptions = computed(() => [
   { value: "viewer" as StoreRole, label: t("team.roles.viewer") },
 ]);
 
+// --- Team Management Actions ---
 async function sendInvite() {
   if (!inviteEmail.value.trim()) return;
   try {
@@ -269,20 +287,51 @@ async function sendInvite() {
 }
 
 async function updateRole(uid: string, role: StoreRole) {
+  if (teamActionBusy.value) return;
+  teamActionBusy.value = true;
   try {
     await workspace.changeMemberRole(uid, role);
     store.message = t("team.roleUpdatedToast");
   } catch (reason) {
     store.error = friendlyError(reason);
+  } finally {
+    teamActionBusy.value = false;
   }
 }
 
-async function removeStaff(uid: string) {
+function confirmRemoveStaff(uid: string, label: string) {
+  if (teamActionBusy.value) return;
+  confirm.require({
+    header: t("common.delete"),
+    message: `${t("common.delete")} ${label}?`,
+    acceptLabel: t("common.delete"),
+    rejectLabel: t("common.cancel"),
+    acceptProps: { severity: "danger" },
+    rejectProps: { severity: "secondary", variant: "outlined" },
+    accept: async () => {
+      teamActionBusy.value = true;
+      try {
+        await workspace.removeMember(uid);
+        store.message = t("team.memberRemovedToast");
+      } catch (reason) {
+        store.error = friendlyError(reason);
+      } finally {
+        teamActionBusy.value = false;
+      }
+    },
+  });
+}
+
+async function handleRevokeInvite(inviteId: string) {
+  if (teamActionBusy.value) return;
+  teamActionBusy.value = true;
   try {
-    await workspace.removeMember(uid);
-    store.message = t("team.memberRemovedToast");
+    await workspace.revokeInvite(inviteId);
+    store.message = t("team.revokeInvite");
   } catch (reason) {
     store.error = friendlyError(reason);
+  } finally {
+    teamActionBusy.value = false;
   }
 }
 </script>

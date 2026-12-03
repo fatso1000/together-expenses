@@ -1,3 +1,12 @@
+/**
+ * Inventory stock-ledger engine: applies and reverses `StockMovement` deltas for sales,
+ * COGS restock expenses, and manual stocktakes while keeping `product.stockQuantity` exact.
+ *
+ * Connected to:
+ * - Called by `src/stores/expenses.ts` on sale/expense CRUD and manual stock adjustments.
+ * - Mutates `AppData.products` and `AppData.stockMovements` defined in `src/lib/types.ts`.
+ * - Covered by `tests/personal-and-business-finance.test.ts`.
+ */
 import type {
   AppData,
   Expense,
@@ -32,7 +41,13 @@ export function reverseStockMovementsForSource(
 
   for (const movement of linked) {
     const product = data.products.find((p) => p.id === movement.productId);
-    if (product && product.trackStock) {
+    // Reverse stock quantity even if `trackStock` was temporarily disabled so toggling tracking
+    // back on never leaves stale inventory drift.
+    if (
+      product &&
+      (product.trackStock || typeof product.stockQuantity === "number") &&
+      Number.isFinite(movement.delta)
+    ) {
       product.stockQuantity = roundQty((product.stockQuantity ?? 0) - movement.delta);
     }
   }
@@ -59,7 +74,8 @@ export function applyStockForSale(
     const product = findTrackedProduct(data, item.productId);
     if (!product) continue;
 
-    const delta = roundQty(-Math.abs(item.quantity));
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0) continue;
+    const delta = roundQty(-item.quantity);
     if (delta === 0) continue;
 
     product.stockQuantity = roundQty((product.stockQuantity ?? 0) + delta);
@@ -95,7 +111,8 @@ export function applyStockForExpense(
     const product = findTrackedProduct(data, item.productId);
     if (!product) continue;
 
-    const delta = roundQty(Math.abs(item.quantity));
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0) continue;
+    const delta = roundQty(item.quantity);
     if (delta === 0) continue;
 
     product.stockQuantity = roundQty((product.stockQuantity ?? 0) + delta);
@@ -135,6 +152,9 @@ export function recordManualStockAdjustment(
   const product = data.products.find((p) => p.id === input.productId);
   if (!product) {
     throw new Error("Product not found.");
+  }
+  if (!Number.isFinite(input.delta)) {
+    throw new Error("Stock adjustment quantity must be a valid number.");
   }
   product.trackStock = true;
   const delta = roundQty(input.delta);

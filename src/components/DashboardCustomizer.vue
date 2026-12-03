@@ -377,6 +377,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Slide-over studio for reordering/hiding dashboard widgets via drag-and-drop
+ * or buttons, and configuring preset or custom background gradients.
+ *
+ * Connected to:
+ * - Rendered globally in `App.vue` and toggled from `Dashboard.vue` / `Sidebar`.
+ * - Reads and persists layout + theme state via `useUiPreferences` (`src/stores/ui-preferences.ts`) and `src/lib/dashboard-layout.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import {
   SlidersHorizontal,
@@ -412,6 +420,7 @@ import { t } from "@/lib/i18n";
 
 const ui = useUiPreferences();
 
+// --- Drag & Drop Layout Simulator ---
 const customizerTabOptions = computed(() => [
   { value: "layout" as const, label: t("customizer.layoutTab"), icon: LayoutGrid },
   { value: "background" as const, label: t("customizer.backgroundTab"), icon: Palette },
@@ -465,6 +474,7 @@ function onDragEnd() {
   dragOverId.value = null;
 }
 
+// --- Background Presets & Custom Gradient Studio ---
 const previewBackgroundStyle = computed(() =>
   buildAppBackgroundStyle(ui.backgroundPreset, ui.customGradient, GRAIN_URI),
 );
@@ -473,19 +483,24 @@ const customSwatchStyle = computed(() =>
   buildAppBackgroundStyle("custom", ui.customGradient, GRAIN_URI),
 );
 
+function ensureHexPrefix(val: string): string {
+  const trimmed = val.trim();
+  return trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+}
+
 const customStartHex = computed<string>({
   get: () => ui.customGradient.startColor.replace(/^#/, ""),
-  set: (val) => ui.updateCustomGradient({ startColor: `#${val}` }),
+  set: (val) => ui.updateCustomGradient({ startColor: ensureHexPrefix(val) }),
 });
 
 const customEndHex = computed<string>({
   get: () => ui.customGradient.endColor.replace(/^#/, ""),
-  set: (val) => ui.updateCustomGradient({ endColor: `#${val}` }),
+  set: (val) => ui.updateCustomGradient({ endColor: ensureHexPrefix(val) }),
 });
 
 const customGlowHex = computed<string>({
   get: () => ui.customGradient.glowColor.replace(/^#/, ""),
-  set: (val) => ui.updateCustomGradient({ glowColor: `#${val}` }),
+  set: (val) => ui.updateCustomGradient({ glowColor: ensureHexPrefix(val) }),
 });
 
 const customDirection = computed<GradientDirection>({
@@ -505,6 +520,7 @@ const directionOptions = computed(() => [
   { label: t("customizer.dirRadial"), value: "radial" },
 ]);
 
+// --- Reset & Actions ---
 function handleReset() {
   if (ui.customizerTab === "layout") {
     ui.resetLayout();

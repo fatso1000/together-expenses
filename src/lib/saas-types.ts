@@ -1,3 +1,12 @@
+/**
+ * Multi-tenant SaaS types, store RBAC permissions, workspace lifecycle rules,
+ * NZD pricing plans, and support/billing helpers.
+ *
+ * Connected to:
+ * - Used by `src/stores/workspace.ts`, `src/lib/workspace-cloud.ts`, and `src/router/index.ts`.
+ * - Lifecycle & permission invariants must stay aligned with `firestore.rules`
+ *   and `functions/src/{provisioning,billing,stripe}.ts`.
+ */
 import type { AppMode, BusinessSize, BusinessType } from "@/lib/types";
 import type { RegionCode } from "@/lib/regions";
 
@@ -103,6 +112,7 @@ export type StorePermission =
   | "manage_billing"
   | "use_ai";
 
+// Role capability matrix enforced in UI/router; mirrored server-side by `firestore.rules`.
 export const ROLE_PERMISSIONS: Record<StoreRole, readonly StorePermission[]> = {
   store_owner: [
     "read_ledger",
@@ -156,22 +166,24 @@ export function canAccessRouteForRole(
 ): boolean {
   if (isPlatformOwner) return true;
   if (!role) return true; // Local guest mode without RBAC
-  if (path === "/admin") return false;
-  if (path === "/settings/billing") {
+  // Strip query strings and trailing slashes so `/settings/billing/` cannot bypass RBAC.
+  const cleanPath = path.split("?")[0].replace(/\/+$/, "") || "/";
+  if (cleanPath === "/admin") return false;
+  if (cleanPath === "/settings/billing") {
     return hasStorePermission(role, "manage_billing");
   }
-  if (path === "/settings/team") {
+  if (cleanPath === "/settings/team") {
     return hasStorePermission(role, "manage_team");
   }
-  if (path === "/reports") {
+  if (cleanPath === "/reports") {
     return hasStorePermission(role, "view_reports");
   }
-  if (path === "/chat" || path === "/settings/ai") {
+  if (cleanPath === "/chat" || cleanPath === "/settings/ai") {
     return hasStorePermission(role, "use_ai");
   }
   if (
-    path.startsWith("/settings/") &&
-    path !== "/settings/data"
+    cleanPath.startsWith("/settings/") &&
+    cleanPath !== "/settings/data"
   ) {
     return hasStorePermission(role, "manage_settings");
   }
@@ -669,6 +681,8 @@ export function isWorkspaceHardBlocked(
   );
 }
 
+// Must stay aligned with `firestore.rules` (`canWriteLedger`), which rejects ledger
+// writes when `lifecycleStatus` is pending_payment, read_only, paused, suspended, or archived.
 export function isWorkspaceWriteBlocked(
   status: WorkspaceLifecycleStatus | undefined,
 ): boolean {

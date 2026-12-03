@@ -91,6 +91,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business onboarding step 2: captures opening balances for Cash Till float, Business Bank, and EFTPOS/Online accounts.
+ * Rendered by `OnboardingFlow.vue` when `setup.currentStepId === "business_accounts"`.
+ * Connects to `useOnboardingSetup.ts` (`businessForm`).
+ */
 import { Banknote, CreditCard, Landmark } from "lucide-vue-next";
 import InputText from "primevue/inputtext";
 import { useI18n } from "@/lib/i18n";

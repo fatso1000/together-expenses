@@ -2,10 +2,15 @@ import { definePreset } from "@primeuix/themes";
 import Aura from "@primeuix/themes/aura";
 
 /**
- * PrimeVue preset customizations for Together Expenses.
- * Adapts Aura dark tokens so cards, sidebar items, buttons, inputs, messages,
- * segmented controls, progress bars, and overlays inherit the active
+ * PrimeVue Aura dark-mode preset customizations for Together Expenses.
+ * Adapts semantic and component tokens so cards, sidebar items, buttons, inputs,
+ * messages, segmented controls, progress bars, and overlays inherit the active
  * background-adaptive CSS variables instead of Aura's opaque zinc greys.
+ *
+ * Connected to:
+ * - Applied in `src/main.ts` via PrimeVue theme configuration (`ExpensesTheme` / `DrawerPreset`).
+ * - Consumes CSS custom properties driven by `src/style.css` and `src/lib/dashboard-layout.ts`.
+ * - Verified directly by `tests/primevue-drawer-preset.test.ts` (border & header tokens).
  */
 export const DrawerPreset = definePreset(Aura, {
   semantic: {
@@ -443,6 +448,7 @@ export const DrawerPreset = definePreset(Aura, {
         shadow: "var(--surface-drawer-shadow)",
       },
       css: ({ dt }) => `
+        /* Keep drawer edges flush against the viewport; only the header separator gets a border. */
         .p-drawer,
         .p-drawer-full .p-drawer,
         .p-drawer-top .p-drawer,

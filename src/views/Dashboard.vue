@@ -163,6 +163,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Main overview dashboard: switches between Personal mode customizable widget stack
+ * and Business mode operational KPIs.
+ *
+ * Connected to:
+ * - Reads active mode and ledger metrics from `src/stores/expenses.ts` and widget order from `src/stores/ui-preferences.ts`.
+ * - Renders `BusinessDashboardWidgets.vue` (Business) or personal widget cards (`SafeToSpendCard`, `WeeklyLimit`, `AccountsOverview`, etc.).
+ */
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { useExpenses } from "@/stores/expenses";

@@ -1,3 +1,8 @@
+/**
+ * Page object for the Products catalog view (`/#/products` → `src/views/Products.vue` in
+ * `src/main.ts`): product search, unit filter pills, create/edit product form, price
+ * history expansion, and the Quick Compare dialog.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class ProductsPage {

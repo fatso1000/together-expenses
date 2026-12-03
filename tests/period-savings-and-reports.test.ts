@@ -1,3 +1,8 @@
+/**
+ * Unit tests for period date-range analytics (`src/lib/finance.ts`) and AI report layout plans (`src/lib/ai-reports.ts`).
+ * Guards inclusive range filtering, spending vs. savings bucket aggregation, prior-period comparisons,
+ * and `normalizeAiReportPlan` validation/fallback ordering.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

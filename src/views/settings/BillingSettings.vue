@@ -24,23 +24,25 @@
             type="button"
             size="small"
             severity="primary"
-            :disabled="stripeBusy"
+            :disabled="stripeBusy || !canManageBilling"
             @click="payWithStripe()"
           >
             {{ t("billing.payOnlineStripe") }}
           </Button>
-          <a
+          <Button
             v-if="whatsappUrl"
+            as="a"
             :href="whatsappUrl"
             target="_blank"
             rel="noopener noreferrer"
-            class="no-underline"
+            size="small"
+            severity="secondary"
+            variant="outlined"
+            class="inline-flex items-center gap-1.5 no-underline"
           >
-            <Button type="button" size="small" severity="secondary" variant="outlined" class="inline-flex items-center gap-1.5">
-              <MessageCircle :size="14" />
-              <span>{{ t("support.chatOnWhatsapp") }}</span>
-            </Button>
-          </a>
+            <MessageCircle :size="14" />
+            <span>{{ t("support.chatOnWhatsapp") }}</span>
+          </Button>
         </div>
       </div>
     </Message>
@@ -68,7 +70,7 @@
               severity="primary"
               size="small"
               class="min-h-10 inline-flex items-center gap-1.5"
-              :disabled="stripeBusy"
+              :disabled="stripeBusy || !canManageBilling"
               @click="payWithStripe()"
             >
               <CreditCard :size="15" />
@@ -236,7 +238,7 @@
                   type="button"
                   severity="primary"
                   class="min-h-11 flex-1 inline-flex items-center justify-center gap-1.5"
-                  :disabled="stripeBusy || !workspace.activeWorkspace"
+                  :disabled="stripeBusy || !canManageBilling"
                   @click="payWithStripe()"
                 >
                   <CreditCard :size="15" />
@@ -248,7 +250,7 @@
                   severity="secondary"
                   variant="outlined"
                   class="min-h-11 inline-flex items-center justify-center gap-1.5"
-                  :disabled="stripeBusy"
+                  :disabled="stripeBusy || !canManageBilling"
                   @click="openPortal"
                 >
                   <ExternalLink :size="14" />
@@ -518,6 +520,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business Billing & Invoices settings view (`/settings/billing`): displays active plan,
+ * 30-day trial countdown, quota meters, Stripe Checkout & Customer Portal launchers,
+ * NZ bank transfer instructions, printable invoices, and email/alert preferences.
+ *
+ * Connected to:
+ * - Reads workspace billing/invoices/quotas from `src/stores/workspace.ts`.
+ * - Triggers Stripe Checkout & Portal via `workspace.startStripeCheckout` / `workspace.openStripePortal` -> `functions/src/stripe.ts`.
+ */
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import { Bell, CreditCard, ExternalLink, FileText, LifeBuoy, MessageCircle } from "lucide-vue-next";
@@ -545,7 +556,7 @@ import {
   type InvoiceStatus,
   type StoreInvoice,
 } from "@/lib/saas-types";
-import { money } from "@/lib/finance";
+import { formatIsoDate, money } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
 
 const workspace = useWorkspace();
@@ -554,6 +565,7 @@ const auth = useAuth();
 const route = useRoute();
 const { t } = useI18n();
 
+// --- Plan Selection & Billing Summary ---
 const supportOpen = shallowRef(false);
 const savingPrefs = shallowRef(false);
 const stripeBusy = shallowRef(false);
@@ -620,9 +632,17 @@ const lifecycleLabel = computed(() =>
   t(`billing.status.${lifecycleStatus.value}`),
 );
 
+const canManageBilling = computed(
+  () =>
+    Boolean(workspace.activeWorkspace) &&
+    !workspace.isReadOnlyImpersonation &&
+    workspace.can("manage_billing"),
+);
+
+// --- Trial Progress & Quota Usage ---
 const trialEndDateLabel = computed(() => {
   const ts = workspace.activeWorkspace?.billing.trialEndsAt;
-  return ts ? new Date(ts).toISOString().slice(0, 10) : billingSummary.value.nextInvoiceDate || "—";
+  return ts ? formatIsoDate(new Date(ts)) : billingSummary.value.nextInvoiceDate || "—";
 });
 
 const trialProgressPercent = computed(() => {
@@ -651,6 +671,7 @@ const aiUsagePct = computed(() =>
   ),
 );
 
+// --- Lifecycle Status Badges & Action Banners ---
 const lifecycleSeverity = computed<"success" | "info" | "warn" | "danger" | "secondary">(() => {
   switch (lifecycleStatus.value) {
     case "active":
@@ -727,6 +748,7 @@ const whatsappUrl = computed(() =>
   }),
 );
 
+// --- Notification Preferences & Store Sync ---
 const billingEmail = shallowRef(billingSummary.value.billingEmail);
 const alertEmailsCsv = shallowRef(
   (workspace.activeWorkspace?.notificationPrefs?.alertEmails ?? []).join(", "),
@@ -753,6 +775,7 @@ watch(
   },
 );
 
+// --- Stripe Checkout, Portal & Notification Actions ---
 function invoiceSeverity(status: InvoiceStatus): "success" | "warn" | "danger" | "secondary" {
   if (status === "paid") return "success";
   if (status === "open") return "warn";
@@ -767,8 +790,10 @@ function printWindow() {
 }
 
 async function payWithStripe() {
+  if (stripeBusy.value || !canManageBilling.value) return;
   stripeBusy.value = true;
   try {
+    // Calls `src/stores/workspace.ts` -> `functions/src/stripe.ts -> createStripeCheckoutSession`.
     const url = await workspace.startStripeCheckout({
       planId: selectedPlanId.value,
       interval: selectedInterval.value,
@@ -782,8 +807,10 @@ async function payWithStripe() {
 }
 
 async function openPortal() {
+  if (stripeBusy.value || !canManageBilling.value) return;
   stripeBusy.value = true;
   try {
+    // Calls `src/stores/workspace.ts` -> `functions/src/stripe.ts -> createStripePortalSession`.
     const url = await workspace.openStripePortal();
     window.location.assign(url);
   } catch (reason) {

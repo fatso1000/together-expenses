@@ -1,3 +1,10 @@
+/**
+ * Parses, masks, and builds E2EE device-sync URLs and 64-char hex keys.
+ *
+ * Connected to:
+ * - Used by `src/stores/expenses.ts`, `src/views/SettingsDataView.vue`, and `src/App.vue`.
+ * - Validates keys with `validSyncKey` from `src/lib/encryption.ts`.
+ */
 import { validSyncKey } from "@/lib/encryption";
 
 export type SyncInputStatus = "empty" | "valid" | "invalid";
@@ -23,9 +30,11 @@ export function extractSyncKey(rawInput: string): string | null {
   let candidate = trimmed;
 
   if (trimmed.includes("?") || trimmed.toLowerCase().startsWith("connect=")) {
-    const queryPart = trimmed.includes("?")
+    const rawQueryPart = trimmed.includes("?")
       ? trimmed.slice(trimmed.lastIndexOf("?") + 1)
       : trimmed;
+    const hashIdx = rawQueryPart.indexOf("#");
+    const queryPart = hashIdx >= 0 ? rawQueryPart.slice(0, hashIdx) : rawQueryPart;
     const params = new URLSearchParams(queryPart);
     const paramKey = params.get("connect");
     candidate = paramKey ? paramKey.trim() : "";

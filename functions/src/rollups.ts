@@ -1,10 +1,16 @@
+/**
+ * Firestore document triggers maintaining pre-computed monthly P&L and GST rollups.
+ * Triggered automatically on writes to `workspaces/{workspaceId}/sales/{saleId}` and
+ * `workspaces/{workspaceId}/expenses/{expenseId}` (from `src/lib/workspace-cloud.ts`).
+ * Reads before/after snapshots and increments `workspaces/{id}/monthlyAggregates/{YYYY-MM}`.
+ */
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 
 /**
- * Maintains pre-computed `workspaces/{workspaceId}/monthlyAggregates/{YYYY-MM}`
- * rollups whenever sales or expenses are created, edited, or deleted.
- * Allows medium-client 12-month reports to read 12 docs instead of 20,000+ records.
+ * Trigger: Firestore `onDocumentWritten` on `workspaces/{workspaceId}/sales/{saleId}`.
+ * Auth: Internal Admin SDK trigger (client writes gated by `firestore.rules` `canWriteLedger`).
+ * Collections: Reads sale before/after snapshots; increments `workspaces/{workspaceId}/monthlyAggregates/{YYYY-MM}`.
  */
 export const onSaleWrite = onDocumentWritten(
   {
@@ -27,10 +33,14 @@ export const onSaleWrite = onDocumentWritten(
     >();
 
     const apply = (
-      rec: { date?: string; amount?: number; costTotal?: number; gstAmount?: number } | undefined,
+      rec:
+        | { date?: string; amount?: number; costTotal?: number; gstAmount?: number; status?: string }
+        | undefined,
       sign: 1 | -1,
     ) => {
-      const month = rec?.date?.slice(0, 7);
+      // Exclude voided/refunded sales to stay consistent with `calculateBusinessPnL` (`src/lib/finance-business.ts`).
+      if (!rec || rec.status === "void" || rec.status === "refunded") return;
+      const month = rec.date?.slice(0, 7);
       if (!month) return;
       const cur = deltas.get(month) ?? {
         salesCents: 0,
@@ -38,9 +48,9 @@ export const onSaleWrite = onDocumentWritten(
         gstCollectedCents: 0,
         count: 0,
       };
-      cur.salesCents += sign * Number(rec?.amount ?? 0);
-      cur.cogsCents += sign * Number(rec?.costTotal ?? 0);
-      cur.gstCollectedCents += sign * Number(rec?.gstAmount ?? 0);
+      cur.salesCents += sign * (Number.isFinite(Number(rec.amount)) ? Number(rec.amount) : 0);
+      cur.cogsCents += sign * (Number.isFinite(Number(rec.costTotal)) ? Number(rec.costTotal) : 0);
+      cur.gstCollectedCents += sign * (Number.isFinite(Number(rec.gstAmount)) ? Number(rec.gstAmount) : 0);
       cur.count += sign;
       deltas.set(month, cur);
     };
@@ -49,6 +59,9 @@ export const onSaleWrite = onDocumentWritten(
     apply(after, 1);
 
     for (const [month, d] of deltas.entries()) {
+      if (d.salesCents === 0 && d.cogsCents === 0 && d.gstCollectedCents === 0 && d.count === 0) {
+        continue;
+      }
       await db
         .collection("workspaces")
         .doc(workspaceId)
@@ -69,6 +82,11 @@ export const onSaleWrite = onDocumentWritten(
   },
 );
 
+/**
+ * Trigger: Firestore `onDocumentWritten` on `workspaces/{workspaceId}/expenses/{expenseId}`.
+ * Auth: Internal Admin SDK trigger (client writes gated by `firestore.rules` `canWriteLedger`).
+ * Collections: Reads expense before/after snapshots; increments `workspaces/{workspaceId}/monthlyAggregates/{YYYY-MM}`.
+ */
 export const onExpenseWrite = onDocumentWritten(
   {
     document: "workspaces/{workspaceId}/expenses/{expenseId}",
@@ -100,8 +118,8 @@ export const onExpenseWrite = onDocumentWritten(
         gstPaidCents: 0,
         count: 0,
       };
-      cur.expensesCents += sign * Number(rec?.amount ?? 0);
-      cur.gstPaidCents += sign * Number(rec?.gstAmount ?? 0);
+      cur.expensesCents += sign * (Number.isFinite(Number(rec?.amount)) ? Number(rec?.amount) : 0);
+      cur.gstPaidCents += sign * (Number.isFinite(Number(rec?.gstAmount)) ? Number(rec?.gstAmount) : 0);
       cur.count += sign;
       deltas.set(month, cur);
     };
@@ -110,6 +128,9 @@ export const onExpenseWrite = onDocumentWritten(
     apply(after, 1);
 
     for (const [month, d] of deltas.entries()) {
+      if (d.expensesCents === 0 && d.gstPaidCents === 0 && d.count === 0) {
+        continue;
+      }
       await db
         .collection("workspaces")
         .doc(workspaceId)

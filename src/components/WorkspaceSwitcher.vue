@@ -91,7 +91,7 @@
           :disabled="workspace.busy"
           @click="joinInvitedStore(inv)"
         >
-          {{ t("team.sendInvite").split(" ")[0] === "Send" ? "Join" : "Unirme" }}
+          {{ t("workspace.joinStore") }}
         </Button>
       </div>
     </div>
@@ -122,6 +122,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Compact workspace/store selector, cloud migration prompt, new-project
+ * shortcuts, pending invite acceptor, and Platform Owner backoffice link.
+ *
+ * Connected to:
+ * - Coordinates `useAuth` (`src/stores/auth.ts`), `useWorkspace` (`src/stores/workspace.ts`),
+ *   and `useExpenses().hydrateFromCloudWorkspace` (`src/stores/expenses.ts`).
+ */
 import { computed, shallowRef } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { CloudUpload, Plus, Shield } from "lucide-vue-next";
@@ -164,10 +172,14 @@ async function openCreateProject(mode: "personal" | "business") {
 
 async function handleSwitch(nextId: string) {
   if (!nextId || nextId === workspace.activeWorkspace?.id) return;
-  const loaded = await workspace.selectWorkspace(nextId);
-  if (loaded) {
-    store.hydrateFromCloudWorkspace(loaded);
-    store.message = t("workspace.switchedToast");
+  try {
+    const loaded = await workspace.selectWorkspace(nextId);
+    if (loaded) {
+      store.hydrateFromCloudWorkspace(loaded);
+      store.message = t("workspace.switchedToast");
+    }
+  } catch (reason) {
+    store.error = friendlyError(reason);
   }
 }
 

@@ -8,6 +8,11 @@ import { productId } from "@/lib/products";
  * Generates a realistic New Zealand local café dataset ("Kauri Corner Café")
  * so business owners evaluating the app can immediately experience Sales,
  * Stock Tracking, Low-Stock Alerts, Suppliers, Unpaid Tabs, Till Close, and NZ GST.
+ *
+ * Connected to:
+ * - Invoked by `src/lib/onboarding.ts` (`loadBusinessDemo`) and `src/stores/expenses.ts`.
+ * - Uses `emptyData` (`src/lib/storage.ts`), `calculateGst` (`src/lib/finance-business.ts`),
+ *   and `productId` (`src/lib/products.ts`).
  */
 export function createNzBusinessDemoData(businessName = "Kauri Corner Café"): AppData {
   const now = Date.now();
@@ -169,7 +174,7 @@ export function createNzBusinessDemoData(businessName = "Kauri Corner Café"): A
   ];
 
   const sale1Amount = 42800; // $428 EFTPOS counter morning
-  const sale2Amount = 16400; // $164 cash sales today
+  const sale2Amount = 16440; // $164.40 cash sales today (18 × $5.80 + 8 × $7.50)
   const sale3Amount = 18500; // $185 unpaid corporate catering tab
   const sale4Amount = 54200; // $542 yesterday EFTPOS
   const sale5Amount = 21500; // $215 2 days ago cash
@@ -200,7 +205,7 @@ export function createNzBusinessDemoData(businessName = "Kauri Corner Café"): A
       status: "paid",
       category: "Counter Sales",
       date: todayIso,
-      costTotal: 5100,
+      costTotal: 5170, // 18 × $1.45 + 8 × $3.20
       gstAmount: calculateGst(sale2Amount, 15, true),
       gstIncluded: true,
       items: [
@@ -422,6 +427,17 @@ export function createNzBusinessDemoData(businessName = "Kauri Corner Café"): A
       date: todayIso,
       note: "Counter sales",
       createdAt: now - 1800_000,
+    },
+    {
+      id: "demo-sm-3",
+      productId: pOatMilk,
+      delta: 24,
+      reason: "restock",
+      sourceId: "demo-exp-2",
+      unitCost: 390,
+      date: yesterdayIso,
+      note: "Supplier restock",
+      createdAt: now - 85000_000,
     },
   ];
 

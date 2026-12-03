@@ -1,3 +1,11 @@
+/**
+ * Category color lookup and translucent inline surface styling (`categorySurfaceStyle`).
+ *
+ * Connected to:
+ * - Consumed by category chips/cards across `ExpenseForm.vue`, `ExpensesView.vue`,
+ *   and `SettingsCategoriesView.vue` with definitions from `src/stores/expenses.ts`.
+ * - Protected by `tests/category-surface-styles.test.ts`.
+ */
 import type { CSSProperties } from "vue";
 import type { CategoryDefinition } from "@/lib/types";
 

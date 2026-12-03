@@ -1,3 +1,8 @@
+/**
+ * Unit and source-text tests for `src/composables/useSidebarSwipe.ts`, `MobileDockBar.vue`, and `src/App.vue`.
+ * Verifies swipe gesture thresholds/direction filtering and guards responsive desktop/mobile
+ * sidebar triggers, dock wiring, semantic `<nav>`, and `nav.mobileDockLabel` locale keys.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -145,6 +145,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * AI Chat route view (`/chat`): displays active provider/model status, local Ollama
+ * daemon check & setup instructions, and mounts the conversational advisor.
+ *
+ * Connected to:
+ * - Reads provider metadata & runs health checks via `src/lib/ai-provider.ts`.
+ * - Renders `src/components/AiSpendingChat.vue` and `src/components/icons/AiProviderIcon.vue`.
+ */
 import { ref, shallowRef, onMounted } from "vue";
 import { RouterLink } from "vue-router";
 import {
@@ -173,6 +181,7 @@ const showSetupGuide = shallowRef(false);
 
 async function refreshStatus() {
   providerInfo.value = getActiveProviderDisplay();
+  // Only probe the local Ollama daemon; cloud providers (Gemini/Claude/OpenAI) validate per request.
   if (!providerInfo.value.isLocal || !providerInfo.value.ready) return;
   checkingStatus.value = true;
   try {

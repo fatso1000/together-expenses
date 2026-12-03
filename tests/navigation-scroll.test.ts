@@ -1,3 +1,8 @@
+/**
+ * Source-text navigation scroll contract tests for `src/main.ts` and `src/App.vue`.
+ * Ensures Vue Router's `scrollBehavior` and route-change handlers reset both window and
+ * workspace container scroll coordinates to `(0, 0)` on route transitions.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -1,3 +1,8 @@
+/**
+ * E2E spec for offline resilience and `localStorage` persistence across `src/views/Dashboard.vue`
+ * and `src/views/Shops.vue` (`src/main.ts`): verifies expenses, dark theme, EN/ES locale,
+ * and offline shop creation survive full page reloads without network connectivity.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { AppShellPage } from "../pages/AppShellPage";
 import { ExpenseDrawerPage } from "../pages/ExpenseDrawerPage";

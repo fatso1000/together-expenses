@@ -106,6 +106,13 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Inline SVG brand emblem for supported AI providers (Ollama, Gemini, Claude, OpenAI).
+ *
+ * Connected to:
+ * - Rendered by `AiMoneyAdvisor.vue` and `AiSettings.vue`.
+ * - Accepts `AiProviderId` from `src/lib/ai-provider.ts`.
+ */
 import { useId } from "vue";
 import type { AiProviderId } from "@/lib/ai-provider";
 

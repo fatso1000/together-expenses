@@ -74,6 +74,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business onboarding step 3: toggles starter catalog seeding by business type and optional one-tap NZ café demo data.
+ * Rendered by `OnboardingFlow.vue` when `setup.currentStepId === "business_catalog"`.
+ * Connects to `useOnboardingSetup.ts` (`businessForm`, `starterBusinessProducts`) and `src/lib/finance.ts`.
+ */
 import { Package, Sparkles } from "lucide-vue-next";
 import ToggleSwitch from "primevue/toggleswitch";
 import { money } from "@/lib/finance";

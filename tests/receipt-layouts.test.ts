@@ -1,3 +1,8 @@
+/**
+ * Unit tests for NZ receipt and shelf-label OCR text parsing in `src/lib/receipt.ts` and `src/lib/price-tag.ts`.
+ * Guards grocery continuation lines, fuel unit-rate discounts, clothing GST-inclusive tables,
+ * damaged-total protection, and split-cent/superscript shelf price disambiguation.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseReceipt, receiptDifference } from "../src/lib/receipt.ts";

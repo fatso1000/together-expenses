@@ -1,3 +1,9 @@
+/**
+ * Unit tests for `src/lib/products.ts`, `src/lib/price-tag.ts`, `src/lib/receipt.ts`,
+ * `src/lib/encryption.ts`, and v2→v5 migration in `src/lib/storage.ts`.
+ * Guards unit-normalized price comparison, alias matching, over-discount validation,
+ * authenticated AES-GCM record encryption, and shelf price tag parsing.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -112,6 +118,7 @@ test("negative tax/discount parses exactly and over-discounted items fail valida
   data.expenses = [{ ...expense, items: [{ ...item, discount: 1300 }] }];
   assert.throws(() => parseBackup(JSON.stringify(data)));
 });
+// Legacy v2 `shops[].items` normalize and deduplicate into top-level `products` during `parseBackup` (`src/lib/storage.ts`).
 test("v2 migration merges same product across shops and preserves old limits", () => {
   const data = parseBackup(
     JSON.stringify({

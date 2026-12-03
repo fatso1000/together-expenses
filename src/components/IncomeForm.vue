@@ -2,6 +2,8 @@
   <Drawer
     :visible="true"
     position="right"
+    :dismissable="!busy"
+    :closeOnEscape="!busy"
     class="w-full! sm:w-[460px]! max-w-full!"
     @update:visible="onVisibleChange"
   >
@@ -121,6 +123,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Slide-over drawer for logging or editing personal income entries and
+ * legacy NZ savings deposits.
+ *
+ * Connected to:
+ * - Opened from `PlanView.vue` and `AccountsOverview.vue` via `store.openIncome`.
+ * - Persists through `useExpenses().saveIncome` and `saveSavingsRecord` (`src/stores/expenses.ts`).
+ */
 import { computed, shallowRef } from "vue";
 import { TrendingUp } from "lucide-vue-next";
 import Drawer from "primevue/drawer";
@@ -197,10 +207,11 @@ const accountOptions = computed(() =>
 );
 
 function onVisibleChange(visible: boolean) {
-  if (!visible) emit("close");
+  if (!visible && !busy.value) emit("close");
 }
 
 async function submit() {
+  if (busy.value) return;
   failure.value = "";
   busy.value = true;
   try {

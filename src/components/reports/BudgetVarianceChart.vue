@@ -58,6 +58,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Horizontal grouped bar chart and variance pills comparing category limits against actual NZD spend.
+ * Rendered by `Reports.vue` inside the Personal Reports view.
+ * Connects to `useExpenses` for `categoryLimits`/`categoryDefinitions`, `src/lib/finance.ts`, and `src/lib/charts.ts`.
+ */
 import { computed } from "vue";
 import { Bar } from "vue-chartjs";
 import type { ChartData, ChartOptions } from "chart.js";
@@ -82,6 +87,7 @@ const props = defineProps<{
 const store = useExpenses();
 const { t, categoryLabel } = useI18n();
 
+// Convert each configured category limit into a variance row scaled by the selected period multiplier.
 const varianceRows = computed(() => {
   const mult = props.multiplier ?? 1;
   const limits = store.categoryLimits;
@@ -89,13 +95,12 @@ const varianceRows = computed(() => {
 
   return limits.map((lim) => {
     const allocated = Math.round(lim.amount * mult);
-    const spent = total(
-      props.expenses.filter(
-        (e) =>
-          e.currency === "NZD" &&
-          e.category.toLowerCase() === lim.category.toLowerCase(),
-      ),
+    const matchingNzdExpenses = props.expenses.filter(
+      (e) =>
+        e.currency === "NZD" &&
+        e.category.toLowerCase() === lim.category.toLowerCase(),
     );
+    const spent = total(matchingNzdExpenses);
     const diff = allocated - spent;
     const isOver = spent > allocated;
     const percent = allocated > 0 ? (spent / allocated) * 100 : 0;

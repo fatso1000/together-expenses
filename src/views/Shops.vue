@@ -95,7 +95,7 @@
         </InputIcon>
         <InputText
           v-model="query"
-          inputId="shop-search-input"
+          id="shop-search-input"
           type="search"
           :placeholder="t('common.search')"
           fluid
@@ -227,6 +227,13 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Shops / Suppliers route view (`/shops`): manages Personal shops or Business suppliers
+ * (including supplier contact info and cumulative spend) and launches pre-filled purchases.
+ *
+ * Connected to:
+ * - Reads/writes `shops`, `currencyExpenses`, and `prefillShop` in `src/stores/expenses.ts`.
+ */
 import { computed, nextTick, shallowRef } from "vue";
 import { Store, Plus, Pencil, Trash2, Search } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -250,11 +257,14 @@ const failure = shallowRef("");
 const busy = shallowRef(false);
 const removing = shallowRef("");
 
-const filtered = computed(() =>
-  store.shops.filter((shop) =>
-    shop.name.toLowerCase().includes(query.value.toLowerCase()),
-  ),
-);
+// --- Search & Business Spend Totals ---
+const filtered = computed(() => {
+  const trimmedQuery = query.value.trim().toLowerCase();
+  if (!trimmedQuery) return store.shops;
+  return store.shops.filter((shop) =>
+    shop.name.toLowerCase().includes(trimmedQuery),
+  );
+});
 
 function spentAtShop(shopName: string): number {
   const lower = shopName.trim().toLowerCase();
@@ -263,6 +273,7 @@ function spentAtShop(shopName: string): number {
     .reduce((sum, e) => sum + e.amount, 0);
 }
 
+// --- Form Actions & Editing ---
 function resetForm() {
   editingShop.value = undefined;
   name.value = "";

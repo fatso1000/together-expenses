@@ -1,4 +1,14 @@
-import { computed, reactive, ref, shallowRef } from "vue";
+/**
+ * Multi-step onboarding wizard composable: owns draft form state, mode switching
+ * (`personal` vs `business`), live NZD/USD & weekly budget previews, step validation,
+ * and final `OnboardingSetupPayload` assembly.
+ *
+ * Persistence: Ephemeral UI draft state only; `submitSetup()` delegates persistence to
+ * `src/stores/expenses.ts` (`completeOnboardingSetup`), which writes `localStorage` or
+ * provisions a cloud workspace via `src/stores/workspace.ts` (`functions/src/provisioning.ts`).
+ * Connected to: `OnboardingFlow.vue` and all `src/components/onboarding/Onboarding*Step.vue` steps.
+ */
+import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import {
   parseOptionalMoney,
@@ -75,6 +85,7 @@ export const BUSINESS_ONBOARDING_STEPS: OnboardingStepId[] = [
   "review",
 ];
 
+// Return 0 while the user is typing incomplete decimals so live previews never throw.
 function safeParseCents(value: string): number {
   const trimmed = value.trim();
   if (!trimmed) return 0;
@@ -90,6 +101,7 @@ export function useOnboardingSetup() {
   const workspace = useWorkspace();
   const auth = useAuth();
 
+  // --- Wizard Navigation & Shared Draft State ---
   const selectedMode = shallowRef<AppMode>("personal");
   const currentStepIndex = shallowRef(0);
   const submitting = shallowRef(false);
@@ -102,6 +114,7 @@ export function useOnboardingSetup() {
       : ONBOARDING_STEPS,
   );
 
+  // --- Personal Mode: Accounts, Salary & Weekly Budget Form ---
   // Region template (New Zealand / NZD active today, extensible)
   const regionCode = shallowRef<RegionCode>(DEFAULT_REGION_CODE);
 
@@ -128,6 +141,7 @@ export function useOnboardingSetup() {
   const initialGoalName = shallowRef("");
   const initialGoalTarget = shallowRef("");
 
+  // --- Business Mode: Shop Profile, Accounts, Catalog & Trial Billing ---
   // Business Steps 1-3: Profile, Business Size, Cash & Bank Accounts, Catalog, Billing
   const businessForm = reactive({
     name: "",
@@ -147,6 +161,16 @@ export function useOnboardingSetup() {
     billingEmail: auth.user.email ?? "",
     trialTermsAccepted: false,
   });
+
+  // Backfill billingEmail if the user signs in mid-onboarding without overwriting manual edits.
+  watch(
+    () => auth.user.email,
+    (nextEmail) => {
+      if (nextEmail && !businessForm.billingEmail.trim()) {
+        businessForm.billingEmail = nextEmail;
+      }
+    },
+  );
 
   function selectBusinessSize(size: BusinessSize) {
     businessForm.businessSize = size;
@@ -202,6 +226,7 @@ export function useOnboardingSetup() {
     }));
   });
 
+  // --- Live Cents Previews & Budget Commitments ---
   // Combined categories for the active onboarding mode
   const availableCategories = computed<string[]>(() => {
     const base =
@@ -280,6 +305,7 @@ export function useOnboardingSetup() {
     totalFrequentMonthly(frequentPayments.value),
   );
 
+  // --- Step Draft Mutators & Currency Conversion ---
   function selectMode(mode: AppMode) {
     selectedMode.value = mode;
     currentStepIndex.value = 0;
@@ -307,12 +333,13 @@ export function useOnboardingSetup() {
     const used = new Set(
       categoryLimitRows.value.map((row) => row.category.toLowerCase()),
     );
+    const nextUnusedCategory =
+      availableCategories.value.find((cat) => !used.has(cat.toLowerCase())) ??
+      "Other";
     const chosen =
       preferredCategory && !used.has(preferredCategory.toLowerCase())
         ? preferredCategory
-        : availableCategories.value.find(
-            (cat) => !used.has(cat.toLowerCase()),
-          ) ?? "Other";
+        : nextUnusedCategory;
 
     categoryLimitRows.value.push({
       id: crypto.randomUUID(),
@@ -368,6 +395,7 @@ export function useOnboardingSetup() {
     );
   }
 
+  // --- Step Validation & Navigation ---
   const isCurrentStepSkippable = computed(
     () => currentStepId.value !== "business_billing" && !isLastStep.value,
   );
@@ -419,6 +447,9 @@ export function useOnboardingSetup() {
     currentStepIndex.value = index;
   }
 
+  // --- Final Onboarding Submission ---
+  // Builds `OnboardingSetupPayload` (`src/lib/onboarding.ts`) and delegates persistence to
+  // `useExpenses().completeOnboardingSetup()`, which routes business setups through `functions/src/provisioning.ts`.
   async function submitSetup(options?: {
     createNewWorkspace?: boolean;
   }): Promise<{
@@ -471,6 +502,7 @@ export function useOnboardingSetup() {
           },
         ];
 
+        // Remap any overhead items pointing to personal account IDs (`global`/`nz`) onto `"biz-bank"`.
         const validBizAccountIds = new Set(accountsList.map((acc) => acc.id));
         const normalizedOverhead = frequentPayments.value.map((fp) => ({
           ...fp,

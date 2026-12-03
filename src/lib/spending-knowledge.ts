@@ -1,3 +1,12 @@
+/**
+ * Spending-domain scope guard, regular-purchase price indexer, and compact Personal
+ * and Business financial context formatters for AI prompts.
+ *
+ * Connected to:
+ * - Used by `src/stores/ai-chat.ts` to build prompt context and `src/lib/ai-chat.ts`
+ *   (`isSpendingRelatedQuery`) to reject off-topic queries before calling an LLM.
+ * - Covered by `tests/spending-knowledge.test.ts` and `tests/ai-chat-store.test.ts`.
+ */
 import type { Expense } from "@/lib/types";
 
 export interface RegularPurchaseItem {
@@ -41,12 +50,15 @@ export interface ScopeCheckResult {
   reason?: string;
 }
 
+// Off-topic domains (coding, fantasy, trivia) rejected before invoking any AI provider.
+// Allow common merchant/street names like "Burger King" and "Queen St".
 const REJECT_PATTERNS: RegExp[] = [
   /\b(?:div|center a div|css|html|javascript|typescript|python|react|vue|json\b.*number|code\b.*function|algorithm|sql query)\b/i,
-  /\b(?:king|queen|monarch|throne|emperor|conquer|magic|spell)\b/i,
+  /(?<!burger\s)\bking\b|\bqueen\b(?!\s+(?:st|street)\b)|\b(?:monarch|throne|emperor|conquer|magic|spell)\b/i,
   /\b(?:poem|song|story|fantasy|dragon|joke|riddle|trivia|capital of|who won|translate this text)\b/i,
 ];
 
+// Personal and Business finance terms used to confirm intent for longer queries.
 const FINANCIAL_KEYWORDS: RegExp[] = [
   /\b(?:spend|spending|spent|expense|expenses|cost|costs|budget|budgets|money|saving|savings|save|cut|shopping|cart|buy|bought|purchase|purchases|price|prices|cheap|cheaper|expensive|afford|bill|bills|subscription|subscriptions|salary|income|earn|earning|milk|groceries|petrol|fuel|coffee|food|rent|debt|cash|dollar|nzd|usd|account|accounts|balance|balances|manage|management|managing|improve|improvement|improvements|optimize|optimization|optimise|optimisation|health|wealth|capital|fund|funds|buffer|runway|emergency|transfer|allocation|cashflow|net worth|worth|finance|financial|finances|sale|sales|revenue|profit|margin|gst|ird|tax|stock|inventory|reorder|supplier|suppliers|till|float|eftpos|invoice|unpaid|cogs|overhead|breakeven|break-even|business|goal|goals|payday)\b/i,
 ];
@@ -89,6 +101,7 @@ function normalizeTitle(raw: string): string {
 
 export function indexRegularPurchases(expenses: Expense[]): RegularPurchaseItem[] {
   const map = new Map<string, RegularPurchaseItem>();
+  const quantities = new Map<string, number>();
 
   for (const expense of expenses) {
     const items = expense.items || [];
@@ -103,7 +116,7 @@ export function indexRegularPurchases(expenses: Expense[]): RegularPurchaseItem[
       if (!norm) continue;
 
       const unitPrice = item.unitPrice || 0;
-      const quantity = item.quantity || 1;
+      const quantity = Number.isFinite(item.quantity) && item.quantity > 0 ? item.quantity : 1;
       const lineCost = Math.max(0, Math.round(unitPrice * quantity) - (item.discount || 0));
 
       let existing = map.get(norm);
@@ -125,6 +138,7 @@ export function indexRegularPurchases(expenses: Expense[]): RegularPurchaseItem[
 
       existing.purchaseCount += 1;
       existing.totalSpentCents += lineCost;
+      quantities.set(norm, (quantities.get(norm) ?? 0) + quantity);
       existing.shopPrices[shop] = unitPrice;
 
       if (!existing.latestDate || date >= existing.latestDate) {
@@ -135,9 +149,10 @@ export function indexRegularPurchases(expenses: Expense[]): RegularPurchaseItem[
     }
   }
 
-  for (const item of map.values()) {
-    if (item.purchaseCount > 0) {
-      item.averageUnitPriceCents = Math.round(item.totalSpentCents / item.purchaseCount);
+  for (const [norm, item] of map.entries()) {
+    const totalQty = quantities.get(norm) ?? item.purchaseCount;
+    if (totalQty > 0) {
+      item.averageUnitPriceCents = Math.round(item.totalSpentCents / totalQty);
     }
   }
 
@@ -196,7 +211,8 @@ export interface BuildFinancialSummaryParams {
 export function buildCompactFinancialSummary(
   params: BuildFinancialSummaryParams,
 ): CompactFinancialSummary {
-  const safeDays = Math.max(1, Math.min(7, params.daysRemaining));
+  const rawDays = Number.isFinite(params.daysRemaining) ? params.daysRemaining : 1;
+  const safeDays = Math.max(1, Math.min(7, Math.round(rawDays)));
   const remainingAllowanceCents = Math.max(0, params.weeklyLimitCents - params.weekTotalCents);
   const dailyAllowanceNZD =
     params.weeklyLimitCents > 0 ? Math.round((remainingAllowanceCents / safeDays) / 100 * 10) / 10 : 0;
@@ -252,6 +268,55 @@ export function buildCompactFinancialSummary(
       netWeeklyCashflowNZD,
     },
   };
+}
+
+export interface BusinessFinancialContextInput {
+  shopName: string;
+  monthLabel: string;
+  todaySalesCents: number;
+  grossRevenueCents: number;
+  cogsCents: number;
+  grossProfitCents: number;
+  operatingExpensesCents: number;
+  netProfitCents: number;
+  netGstPayableCents: number;
+  unpaidReceivablesCents: number;
+  dailyRevenueTargetCents: number;
+  totalCashCents: number;
+  accountSummaries: Array<{ name: string; balanceCents: number }>;
+  topExpenseCategories: Array<{ category: string; amountCents: number }>;
+  lowStockItems: Array<{ title: string; stockQuantity: number; reorderLevel: number }>;
+}
+
+/**
+ * Formats a concise Business Mode financial snapshot for the AI Advisor (`/chat`).
+ * Connected to: `src/stores/ai-chat.ts` (when `expensesStore.isBusinessMode` is true).
+ */
+export function formatBusinessKnowledgeForPrompt(
+  input: BusinessFinancialContextInput,
+): string {
+  const toDollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+  const accountsText = input.accountSummaries
+    .map((acc) => `${acc.name}: ${toDollars(acc.balanceCents)}`)
+    .join(", ");
+  const categoriesText = input.topExpenseCategories
+    .map((cat) => `${cat.category}: ${toDollars(cat.amountCents)}`)
+    .join(", ");
+  const lowStockText = input.lowStockItems
+    .slice(0, 6)
+    .map((item) => `- ${item.title} (${item.stockQuantity} left, reorder at ${item.reorderLevel})`)
+    .join("\n");
+
+  return `[BUSINESS_FINANCIAL_CONTEXT]
+Shop: ${input.shopName} (${input.monthLabel}, NZD)
+Today Sales: ${toDollars(input.todaySalesCents)} | Daily Break-Even Target: ${toDollars(input.dailyRevenueTargetCents)}
+Month P&L: Revenue ${toDollars(input.grossRevenueCents)} | COGS ${toDollars(input.cogsCents)} | Gross Profit ${toDollars(input.grossProfitCents)} | Operating Expenses ${toDollars(input.operatingExpensesCents)} | Net Profit ${toDollars(input.netProfitCents)}
+NZ GST & Receivables: Net GST Payable ${toDollars(input.netGstPayableCents)} | Unpaid Customer Tabs ${toDollars(input.unpaidReceivablesCents)}
+Top Expense Categories: ${categoriesText || "None"}
+[BUSINESS_ACCOUNTS]
+Total Business Cash: ${toDollars(input.totalCashCents)} (${accountsText || "No accounts configured"})
+[LOW_STOCK_ALERTS]
+${lowStockText || "No low-stock items right now."}`;
 }
 
 export function formatKnowledgeForPrompt(

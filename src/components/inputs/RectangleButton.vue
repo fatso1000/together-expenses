@@ -57,6 +57,13 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Rectangular PrimeVue `Button` wrapper supporting top/bottom/left/right icons
+ * and consistent mobile tap targets for dashboard quick actions.
+ *
+ * Connected to:
+ * - Rendered in `Dashboard.vue` and `BusinessDashboardWidgets.vue`.
+ */
 import { computed, type Component } from "vue";
 import Button from "primevue/button";
 

@@ -193,7 +193,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+/**
+ * Modal dialog for Firebase Email/Password sign-in, registration, password
+ * reset, Google OAuth, and local-mode explanation when auth is unconfigured.
+ *
+ * Connected to:
+ * - Rendered globally in `App.vue`, controlled by `auth.authModalOpen`.
+ * - Calls authentication actions on `useAuth` (`src/stores/auth.ts`).
+ */
+import { computed, shallowRef, watch } from "vue";
 import { ShieldCheck } from "lucide-vue-next";
 import Dialog from "primevue/dialog";
 import Button from "primevue/button";
@@ -210,6 +218,25 @@ const { t } = useI18n();
 const email = shallowRef("");
 const password = shallowRef("");
 const displayName = shallowRef("");
+
+// Clear sensitive password input on modal close and reset stale feedback when switching tabs.
+watch(
+  () => auth.authModalOpen,
+  (isOpen) => {
+    if (!isOpen) {
+      password.value = "";
+    }
+  },
+);
+
+watch(
+  () => auth.authModalTab,
+  () => {
+    auth.error = "";
+    auth.notice = "";
+    password.value = "";
+  },
+);
 
 const modalHeading = computed(() =>
   auth.authModalTab === "reset"

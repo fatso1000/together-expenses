@@ -189,6 +189,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * E2EE device-sync pairing card for validating, pasting, or accepting a
+ * private sync link from another device.
+ *
+ * Connected to:
+ * - Rendered inside `DeviceSync.vue` and `OnboardingView.vue` (connect existing step).
+ * - Validates sync links via `src/lib/sync-link.ts` and connects via `useExpenses().connectDatabase`.
+ */
 import { computed, shallowRef, useId } from "vue";
 import {
   AlertTriangle,

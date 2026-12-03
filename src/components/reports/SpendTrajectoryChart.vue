@@ -39,6 +39,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Dual-axis bar and cumulative line chart showing spending pace and optional savings deposits over a period.
+ * Rendered by `Reports.vue` for daily, weekly, or monthly spend trajectories.
+ * Connects to `buildPeriodBuckets` in `src/lib/finance.ts`, `src/lib/charts.ts`, and `useExpenses`.
+ */
 import { computed } from "vue";
 import { Chart } from "vue-chartjs";
 import type { ChartData, ChartOptions } from "chart.js";

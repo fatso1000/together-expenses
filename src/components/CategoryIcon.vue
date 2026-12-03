@@ -9,6 +9,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Resolves and renders the Lucide icon and tinted badge style for a category
+ * name, supporting both preset defaults and user-defined custom categories.
+ *
+ * Connected to:
+ * - Used across expense lists, forms, category breakdowns, and weekly budget cards.
+ * - Reads custom definitions from `useExpenses` (`src/stores/expenses.ts`) and `withHexAlpha` (`src/lib/category-style.ts`).
+ */
 import { computed } from "vue";
 import {
   ShoppingBasket,

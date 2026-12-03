@@ -1,3 +1,12 @@
+/**
+ * Schema v1–v5 validation, migration, and `localStorage` persistence (`daily-expenses-v1`).
+ * Ensures every loaded or restored `AppData` snapshot conforms to v5 invariants.
+ *
+ * Connected to:
+ * - Used by `src/stores/expenses.ts` (local persistence & backup import/export),
+ *   `src/lib/cloud.ts` (E2EE sync validation), and `src/lib/workspace-cloud.ts` (cloud load validation).
+ * - Uses region defaults from `src/lib/regions.ts` and product/purchase helpers.
+ */
 import {
   categories,
   businessDefaultCategories,
@@ -301,6 +310,13 @@ const VALID_STOCK_REASONS: StockMovementReason[] = [
   "reversal",
 ];
 
+const VALID_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const VALID_ISO_DATE_FORMAT_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Validates and migrates a JSON backup string across schema v1–v5 into canonical v5 `AppData`.
+ * Rejects tampered, out-of-range, or duplicate IDs so corrupted payloads never reach Pinia or Firestore.
+ */
 export function parseBackup(source: string): AppData {
   const data = JSON.parse(source);
   if (
@@ -513,6 +529,7 @@ export function parseBackup(source: string): AppData {
   });
   if (!unique(expenses.map((item) => item.id))) return invalid();
 
+  // v1 backups stored only expenses; v2 added shops and monthly limits.
   const rawShops = data.version === 1 ? [] : data.shops;
   const rawLimits = data.version === 1 ? [] : data.limits;
   if (!Array.isArray(rawShops) || !Array.isArray(rawLimits)) return invalid();
@@ -570,7 +587,7 @@ export function parseBackup(source: string): AppData {
   const limits: MonthlyLimit[] = rawLimits.map((limit: MonthlyLimit) => {
     if (
       !limit ||
-      !/^\d{4}-(0[1-9]|1[0-2])$/.test(limit.month) ||
+      !VALID_MONTH_RE.test(limit.month) ||
       !currency(limit.currency) ||
       !cents(limit.amount)
     )
@@ -585,6 +602,7 @@ export function parseBackup(source: string): AppData {
     return invalid();
 
   const products: Product[] = [];
+  // v1–v2 backups had no top-level products catalog; synthesize products from line items below.
   const rawProducts = data.version >= 3 ? data.products : [];
   if (!Array.isArray(rawProducts)) return invalid();
   for (const product of rawProducts) {
@@ -681,7 +699,7 @@ export function parseBackup(source: string): AppData {
       (Number.isInteger(sal.payDayOfWeek) && sal.payDayOfWeek >= 0 && sal.payDayOfWeek <= 6);
     const hasValidPayDate =
       sal.payDate === undefined ||
-      (typeof sal.payDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sal.payDate));
+      (typeof sal.payDate === "string" && VALID_ISO_DATE_FORMAT_RE.test(sal.payDate));
 
     if (
       !cents(sal.weeklyAverageNZD ?? 0, true) ||

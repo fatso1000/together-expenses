@@ -33,6 +33,7 @@
             </div>
             <ToggleSwitch
               :modelValue="Boolean(workspace.activeWorkspace.managedAi?.enabled)"
+              :disabled="togglingAi"
               @update:modelValue="toggleOwnerManagedAi"
             />
           </div>
@@ -370,6 +371,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * AI Provider settings view (`/settings/ai`): manages BYOK cloud provider credentials
+ * (Gemini, Claude, OpenAI), local Ollama endpoint/model configuration, connection tests,
+ * and Platform Owner-only Managed AI toggle.
+ *
+ * Connected to:
+ * - Reads/writes localStorage provider settings via `src/lib/ai-provider.ts`.
+ * - Owner Managed AI toggle calls `workspace.adminUpdateWorkspace` (`src/stores/workspace.ts` -> `src/lib/workspace-cloud.ts`).
+ */
 import { computed, reactive, shallowRef } from "vue";
 import { RouterLink } from "vue-router";
 import {
@@ -410,10 +420,15 @@ const store = useExpenses();
 const workspace = useWorkspace();
 const isDesktop = isLocalDesktopRuntime();
 
+// --- Platform Owner Managed AI Toggle ---
+const togglingAi = shallowRef(false);
+
 async function toggleOwnerManagedAi(enabled: boolean) {
-  if (!workspace.activeWorkspace || !workspace.isPlatformOwner) return;
+  if (togglingAi.value || !workspace.activeWorkspace || !workspace.isPlatformOwner) return;
+  togglingAi.value = true;
   try {
     const fee = workspace.activeWorkspace.managedAi?.extraMonthlyFeeCents || 1900;
+    // Updates managed AI addon billing via `src/stores/workspace.ts` -> `src/lib/workspace-cloud.ts`.
     await workspace.adminUpdateWorkspace(workspace.activeWorkspace.id, {
       managedAi: {
         enabled,
@@ -427,9 +442,12 @@ async function toggleOwnerManagedAi(enabled: boolean) {
     store.message = t("admin.managedAiSavedToast");
   } catch (reason) {
     store.error = friendlyError(reason);
+  } finally {
+    togglingAi.value = false;
   }
 }
 
+// --- Provider Draft & Active Model Bindings ---
 const initial = getAiConfig();
 const draft = reactive<AiProviderSettings>({
   activeProvider: initial.activeProvider,
@@ -467,6 +485,7 @@ const currentModel = computed<string>({
   },
 });
 
+// --- Provider Status Badges & Styling ---
 function providerBadgeClass(id: AiProviderId): string {
   switch (id) {
     case "gemini":
@@ -503,6 +522,7 @@ function providerStatusBadge(id: AiProviderId): {
   return { label: t("aiSettings.apiKeyRequired"), severity: "secondary" };
 }
 
+// --- Connection Testing & Persistence ---
 function selectProvider(id: AiProviderId) {
   draft.activeProvider = id;
   connectionStatus.value = null;

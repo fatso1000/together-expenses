@@ -1,3 +1,9 @@
+/**
+ * Unit and parity tests for `src/lib/regions.ts`, `src/lib/modes.ts`, `src/lib/dashboard-layout.ts`,
+ * `src/lib/auth/index.ts`, and `src/locales/{en,es}.json`.
+ * Guards NZ-only active region defaults (NZD, 15% GST, April FY), personal vs. business mode isolation,
+ * zero-login guest auth defaults, and 100% EN/ES locale key parity.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

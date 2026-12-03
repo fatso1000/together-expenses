@@ -1,3 +1,8 @@
+/**
+ * Unit and source-text tests for `src/lib/category-style.ts` and `CategoryIcon.vue`.
+ * Verifies hex alpha tinting, case-insensitive category color resolution, and ensures
+ * category cards across views/components apply `categorySurfaceStyle` with bare `CategoryIcon`.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

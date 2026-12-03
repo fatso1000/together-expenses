@@ -1,3 +1,8 @@
+/**
+ * E2E spec for the Overview dashboard (`/` → `src/views/Dashboard.vue` in `src/main.ts`):
+ * weekly spending limit status and alerts, salary/budget configuration, savings deposits,
+ * frequent payment log/skip actions, and quick-entry drawer triggers.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { AppShellPage } from "../pages/AppShellPage";
 import { DashboardPage } from "../pages/DashboardPage";

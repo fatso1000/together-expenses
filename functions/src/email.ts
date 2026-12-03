@@ -1,3 +1,10 @@
+/**
+ * Transactional email rendering and Resend API delivery with audit logging.
+ * Called internally by `functions/src/billing.ts`, `functions/src/stripe.ts`,
+ * and `functions/src/provisioning.ts` (not exposed directly to clients).
+ * Reads `RESEND_API_KEY`, calls `https://api.resend.com/emails`, and logs to
+ * `platform/emailLogs/entries`.
+ */
 import { getFirestore } from "firebase-admin/firestore";
 import { defineSecret } from "firebase-functions/params";
 
@@ -30,7 +37,21 @@ function escapeHtml(value: unknown): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizeEmailUrl(candidate: unknown, fallback: string): string {
+  if (typeof candidate !== "string" || !candidate.trim()) return fallback;
+  try {
+    const parsed = new URL(candidate.trim());
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function formatNzd(cents: unknown): string {
@@ -38,6 +59,10 @@ function formatNzd(cents: unknown): string {
   return `$${(num / 100).toFixed(2)} NZD`;
 }
 
+/**
+ * Renders HTML email body for supported billing, invite, alert, and digest templates.
+ * Escapes all interpolated dynamic values before embedding them into the email shell.
+ */
 export function renderEmailHtml(
   template: EmailTemplate,
   subject: string,
@@ -78,13 +103,19 @@ export function renderEmailHtml(
       <p>Your store account is active and up to date.</p>
     `;
   } else if (template === "team_invite") {
+    const inviteAppUrl = escapeHtml(
+      sanitizeEmailUrl(data.appUrl, "https://expenses-tracker-fec08.web.app"),
+    );
     body = `
       <p>You have been invited by <strong>${escapeHtml(data.invitedBy)}</strong> to join <strong>${escapeHtml(data.workspaceName)}</strong> as <strong>${escapeHtml(data.role)}</strong>.</p>
-      <p><a href="${escapeHtml(data.appUrl || "https://expenses-tracker-fec08.web.app")}" style="display:inline-block;padding:10px 18px;background:#10b981;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Open Together App</a></p>
+      <p><a href="${inviteAppUrl}" style="display:inline-block;padding:10px 18px;background:#10b981;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Open Together App</a></p>
       <p style="font-size:12px;color:#6b7280;">Sign in or register using this email address to accept your invite.</p>
     `;
   } else if (template === "overdue_warning") {
-    const ctaUrl = typeof data.payUrl === "string" ? data.payUrl : "";
+    const ctaUrl =
+      typeof data.payUrl === "string" && data.payUrl.trim()
+        ? sanitizeEmailUrl(data.payUrl, "")
+        : "";
     body = `
       <p style="color:#b91c1c;font-weight:700;">Payment Overdue Notice</p>
       <p>${escapeHtml(data.message || "Your monthly app usage invoice is overdue. Please arrange payment to avoid temporary read-only mode.")}</p>
@@ -94,7 +125,9 @@ export function renderEmailHtml(
     const daysLeft = typeof data.daysRemaining === "number" ? data.daysRemaining : 0;
     const planName = escapeHtml(data.planName || "Business");
     const priceLabel = formatNzd(data.monthlyBaseCents);
-    const appUrl = escapeHtml(data.appUrl || "https://expenses-tracker-fec08.web.app/#/settings/billing");
+    const appUrl = escapeHtml(
+      sanitizeEmailUrl(data.appUrl, "https://expenses-tracker-fec08.web.app/#/settings/billing"),
+    );
     body = `
       <p>Hi ${escapeHtml(data.workspaceName || "Team")},</p>
       <p>${
@@ -135,11 +168,15 @@ export function renderEmailHtml(
   </html>`;
 }
 
+/**
+ * Sends an email via the Resend REST API and records the delivery outcome in
+ * `platform/emailLogs/entries/{logId}` (visible in Platform Admin email logs).
+ */
 export async function dispatchResendEmail(
   input: DispatchEmailInput,
 ): Promise<{ id?: string; status: "sent" | "failed"; error?: string }> {
   const db = getFirestore();
-  const apiKey = RESEND_API_KEY.value();
+  const apiKey = RESEND_API_KEY.value()?.trim();
   const recipients = [...new Set(input.to.map((e) => e.trim().toLowerCase()).filter(Boolean))];
   if (!recipients.length) {
     return { status: "failed", error: "No recipients provided." };
@@ -150,31 +187,37 @@ export async function dispatchResendEmail(
   let providerId: string | undefined;
   let errorMsg: string | undefined;
 
-  try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        from: EMAIL_FROM_ADDRESS,
-        to: recipients,
-        subject: input.subject,
-        html,
-      }),
-    });
-
-    if (!res.ok) {
-      status = "failed";
-      errorMsg = `Resend HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
-    } else {
-      const parsed = (await res.json()) as { id?: string };
-      providerId = parsed.id;
-    }
-  } catch (err) {
+  if (!apiKey) {
     status = "failed";
-    errorMsg = err instanceof Error ? err.message : "Network error sending email";
+    errorMsg = "RESEND_API_KEY is not configured.";
+  } else {
+    try {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          from: EMAIL_FROM_ADDRESS,
+          to: recipients,
+          subject: input.subject,
+          html,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      if (!res.ok) {
+        status = "failed";
+        errorMsg = `Resend HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
+      } else {
+        const parsed = (await res.json()) as { id?: string };
+        providerId = parsed.id;
+      }
+    } catch (err) {
+      status = "failed";
+      errorMsg = err instanceof Error ? err.message : "Network error sending email";
+    }
   }
 
   const logId = crypto.randomUUID();

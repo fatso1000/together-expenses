@@ -199,6 +199,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * CRUD manager for custom expense categories with live pill preview, Lucide
+ * icon grid, and curated/custom hex color picker.
+ *
+ * Connected to:
+ * - Rendered inside `CategoriesSettings.vue` and the inline drawer in `ExpenseForm.vue`.
+ * - Persists custom definitions via `useExpenses` (`src/stores/expenses.ts`) and `src/lib/category-presets.ts`.
+ */
 import { ref, computed } from "vue";
 import { Plus, Pencil, Trash2, Check } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -238,6 +246,7 @@ const error = ref("");
 const busy = ref(false);
 const removingId = ref("");
 
+// PrimeVue ColorPicker emits/expects hex strings without a leading `#`.
 const pickerColor = computed<string>({
   get() {
     return selectedColor.value.replace(/^#/, "");

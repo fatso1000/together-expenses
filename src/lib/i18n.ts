@@ -1,3 +1,12 @@
+/**
+ * Lightweight reactive EN/ES localization runtime (`t`, `categoryLabel`, `useI18n`,
+ * `i18nPlugin`) backed by JSON dictionaries in `src/locales/`.
+ *
+ * Connected to:
+ * - Installed in `src/main.ts` (`i18nPlugin`) and imported across Vue views and `src/lib/`.
+ * - Reads `src/locales/en.json` and `src/locales/es.json` (which must stay in 100% key parity).
+ * - Covered by `tests/i18n.test.ts`.
+ */
 import { ref, computed, type App } from "vue";
 import en from "@/locales/en.json";
 import es from "@/locales/es.json";

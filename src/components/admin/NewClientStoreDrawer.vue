@@ -140,6 +140,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Platform Owner slide-over drawer to provision a new client business store
+ * with plan, trial duration, and optional welcome invite email.
+ *
+ * Connected to:
+ * - Rendered inside `AdminBackofficeView.vue` (`/admin` route).
+ * - Calls `useWorkspace().adminCreateClientWorkspace` (`src/stores/workspace.ts`)
+ *   and reads pricing presets from `src/lib/saas-types.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import { Store } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -224,10 +233,14 @@ function syncPlanFromSize() {
 }
 
 async function submit() {
-  if (!name.value.trim() || !ownerEmail.value.trim()) return;
+  if (busy.value || !name.value.trim() || !ownerEmail.value.trim()) return;
   busy.value = true;
   errorMsg.value = "";
   try {
+    const parsedTrialDays = Number.parseInt(trialDaysText.value, 10);
+    const resolvedTrialDays = Number.isFinite(parsedTrialDays)
+      ? Math.max(0, parsedTrialDays)
+      : 30;
     await workspace.adminCreateClientWorkspace({
       name: name.value.trim(),
       ownerEmail: ownerEmail.value.trim().toLowerCase(),
@@ -235,7 +248,7 @@ async function submit() {
       businessSize: businessSize.value,
       planId: planId.value,
       initialStatus: initialStatus.value,
-      trialDays: Math.max(0, Number.parseInt(trialDaysText.value, 10) || 30),
+      trialDays: resolvedTrialDays,
       sendInviteEmail: sendInviteEmail.value,
     });
     store.message = t("admin.clientCreatedToast");

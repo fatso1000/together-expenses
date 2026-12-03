@@ -5,6 +5,10 @@
     </Message>
 
     <template v-else>
+      <Message v-if="workspace.error" severity="error" :closable="false">
+        {{ workspace.error }}
+      </Message>
+
       <!-- Top Bar: Refresh + Quick Log Client Payment -->
       <div class="flex flex-wrap items-center justify-between gap-3">
         <SelectButton
@@ -254,6 +258,7 @@
                       severity="primary"
                       size="small"
                       class="text-xs!"
+                      :disabled="openingWorkspaceId === data.id"
                       @click="openStoreAsUser(data)"
                     >
                       <Eye :size="13" />
@@ -265,7 +270,7 @@
                       variant="outlined"
                       size="small"
                       class="text-xs!"
-                      @click="controllingWorkspace = data"
+                      @click="controllingWorkspaceId = data.id"
                     >
                       <SlidersHorizontal :size="13" />
                       <span>{{ t("admin.control") }}</span>
@@ -376,7 +381,7 @@
                   optionLabel="label"
                   optionValue="value"
                   size="small"
-                  @update:modelValue="(st) => workspace.setTicketStatus(data.id, st)"
+                  @update:modelValue="(st) => handleTicketStatusChange(data.id, st)"
                 />
               </template>
             </Column>
@@ -581,7 +586,7 @@
 
       <StoreControlDrawer
         :target="controllingWorkspace"
-        @close="controllingWorkspace = null"
+        @close="controllingWorkspaceId = null"
       />
 
       <QuickClientPaymentDrawer
@@ -599,6 +604,16 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Platform Owner Admin Backoffice view (`/admin`): multi-tenant store oversight,
+ * smart triage queues, email & support ticket logs, client payment/provisioning drawers,
+ * store impersonation, and global pricing/policy configuration.
+ *
+ * Connected to:
+ * - Gated by `workspace.isPlatformOwner` (`src/stores/workspace.ts`, `src/main.ts` router guard).
+ * - Invokes admin store actions backed by `src/lib/workspace-cloud.ts` and Cloud Functions (`functions/src/provisioning.ts`, `functions/src/billing.ts`, `functions/src/stripe.ts`).
+ * - Renders `StoreControlDrawer.vue`, `QuickClientPaymentDrawer.vue`, and `NewClientStoreDrawer.vue`.
+ */
 import { computed, onMounted, reactive, ref, shallowRef } from "vue";
 import { useRouter } from "vue-router";
 import { BadgeDollarSign, Eye, Lock, Plus, RefreshCw, SlidersHorizontal, Unlock } from "lucide-vue-next";
@@ -635,19 +650,27 @@ const store = useExpenses();
 const router = useRouter();
 const { t } = useI18n();
 
+// --- Tabs, Filters & Drawer State ---
 const activeTab = shallowRef<"projects" | "emails" | "tickets" | "config">("projects");
 const search = shallowRef("");
 const modeFilter = shallowRef<"all" | "business" | "personal">("all");
 const statusFilter = shallowRef<"all" | WorkspaceLifecycleStatus>("all");
 const queueFilter = shallowRef<"all" | "trials_ending" | "overdue" | "blocked" | "inactive" | "near_quota">("all");
 
-const controllingWorkspace = ref<WorkspaceDocument | null>(null);
+// Store the selected ID rather than a static snapshot so `StoreControlDrawer` always
+// receives live updates after `adminUpdateWorkspace` replaces the item in `allWorkspaces`.
+const controllingWorkspaceId = shallowRef<string | null>(null);
+const controllingWorkspace = computed<WorkspaceDocument | null>(
+  () => workspace.allWorkspaces.find((w) => w.id === controllingWorkspaceId.value) ?? null,
+);
 const quickPayOpen = shallowRef(false);
 const quickPayWorkspace = ref<WorkspaceDocument | null>(null);
 const newClientOpen = shallowRef(false);
 const savingConfig = shallowRef(false);
 const togglingWorkspaceId = shallowRef<string | null>(null);
+const openingWorkspaceId = shallowRef<string | null>(null);
 
+// --- Platform Config & Plan Drafts ---
 interface PlanDraft {
   id: string;
   name: string;
@@ -734,6 +757,7 @@ const statusFilterOptions = computed(() => [
   { value: "suspended" as const, label: t("billing.status.suspended") },
 ]);
 
+// --- KPI Aggregations & Smart Action Queues ---
 function trialLeftFor(ws: WorkspaceDocument): number | null {
   if (ws.lifecycleStatus !== "trial") return null;
   return getTrialDaysRemaining(ws.billing.trialEndsAt);
@@ -803,6 +827,34 @@ const estimatedMrrCents = computed(() =>
     ),
 );
 
+// --- Workspace Filtering & Status Helpers ---
+function matchesSmartQueue(
+  ws: WorkspaceDocument,
+  queue: typeof queueFilter.value,
+  inactiveCutoffMs: number,
+): boolean {
+  if (queue === "all") return true;
+  if (queue === "trials_ending") {
+    const rem = trialLeftFor(ws);
+    return rem !== null && rem <= 7;
+  }
+  if (queue === "overdue") {
+    return ws.lifecycleStatus === "past_due" || ws.lifecycleStatus === "read_only";
+  }
+  if (queue === "blocked") {
+    return isWorkspaceHardBlocked(ws.lifecycleStatus) || ws.lifecycleStatus === "paused";
+  }
+  if (queue === "inactive") {
+    return (ws.stats?.lastActivityAt ?? 0) <= inactiveCutoffMs;
+  }
+  if (queue === "near_quota") {
+    const userPct = (ws.stats?.memberCount ?? 1) / Math.max(1, ws.quotas?.maxUsers ?? 5);
+    const prodPct = (ws.stats?.productCount ?? 0) / Math.max(1, ws.quotas?.maxProducts ?? 1000);
+    return userPct >= 0.8 || prodPct >= 0.8;
+  }
+  return true;
+}
+
 const filteredWorkspaces = computed(() => {
   const q = search.value.trim().toLowerCase();
   const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
@@ -811,19 +863,8 @@ const filteredWorkspaces = computed(() => {
     if (statusFilter.value !== "all" && w.lifecycleStatus !== statusFilter.value) {
       return false;
     }
-    if (queueFilter.value === "trials_ending") {
-      const rem = trialLeftFor(w);
-      if (rem === null || rem > 7) return false;
-    } else if (queueFilter.value === "overdue") {
-      if (w.lifecycleStatus !== "past_due" && w.lifecycleStatus !== "read_only") return false;
-    } else if (queueFilter.value === "blocked") {
-      if (!isWorkspaceHardBlocked(w.lifecycleStatus) && w.lifecycleStatus !== "paused") return false;
-    } else if (queueFilter.value === "inactive") {
-      if ((w.stats?.lastActivityAt ?? 0) > fourteenDaysAgo) return false;
-    } else if (queueFilter.value === "near_quota") {
-      const userPct = (w.stats?.memberCount ?? 1) / Math.max(1, w.quotas?.maxUsers ?? 5);
-      const prodPct = (w.stats?.productCount ?? 0) / Math.max(1, w.quotas?.maxProducts ?? 1000);
-      if (userPct < 0.8 && prodPct < 0.8) return false;
+    if (!matchesSmartQueue(w, queueFilter.value, fourteenDaysAgo)) {
+      return false;
     }
     if (!q) return true;
     return (
@@ -848,12 +889,14 @@ function statusSeverity(
   return "secondary";
 }
 
+// --- Owner Actions (Lock, Payment, Impersonation, Config Save) ---
 async function toggleWorkspacePaymentLock(ws: WorkspaceDocument) {
   togglingWorkspaceId.value = ws.id;
   try {
     const nextStatus: WorkspaceLifecycleStatus = isWorkspaceHardBlocked(ws.lifecycleStatus)
       ? "active"
       : "pending_payment";
+    // Persists via `src/stores/workspace.ts` -> Cloud Function `adminUpdateWorkspace`.
     await workspace.adminUpdateWorkspace(ws.id, {
       ownerUid: ws.ownerUid,
       lifecycleStatus: nextStatus,
@@ -873,7 +916,10 @@ function openQuickPayment(ws: WorkspaceDocument | null) {
 }
 
 async function openStoreAsUser(ws: WorkspaceDocument) {
+  if (openingWorkspaceId.value) return;
+  openingWorkspaceId.value = ws.id;
   try {
+    // Starts read-only impersonation in `src/stores/workspace.ts` and hydrates the ledger store.
     const loaded = await workspace.enterImpersonation(ws.id, false);
     if (loaded) {
       store.hydrateFromCloudWorkspace(loaded);
@@ -881,7 +927,25 @@ async function openStoreAsUser(ws: WorkspaceDocument) {
     }
   } catch (reason) {
     store.error = friendlyError(reason);
+  } finally {
+    openingWorkspaceId.value = null;
   }
+}
+
+async function handleTicketStatusChange(
+  ticketId: string,
+  status: "open" | "in_progress" | "resolved",
+) {
+  try {
+    await workspace.setTicketStatus(ticketId, status);
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  }
+}
+
+function parseNonNegativeInt(text: string, fallback: number): number {
+  const parsed = Number.parseInt(text, 10);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
 }
 
 async function saveGlobalConfig() {
@@ -898,12 +962,12 @@ async function saveGlobalConfig() {
         monthlyPriceCents: monthlyCents,
         annualPriceCents: annualCents,
         gstIncluded: draft.gstIncluded,
-        maxUsers: Math.max(1, Number.parseInt(draft.maxUsersText, 10) || 5),
-        maxProducts: Math.max(10, Number.parseInt(draft.maxProductsText, 10) || 500),
+        maxUsers: Math.max(1, parseNonNegativeInt(draft.maxUsersText, 5)),
+        maxProducts: Math.max(10, parseNonNegativeInt(draft.maxProductsText, 500)),
         ...(draft.includedAiRequests !== undefined
           ? { includedAiRequests: draft.includedAiRequests }
           : {}),
-        trialDays: Math.max(0, Number.parseInt(draft.trialDaysText, 10) || 30),
+        trialDays: parseNonNegativeInt(draft.trialDaysText, 30),
         ...(draft.stripeMonthlyPriceId.trim()
           ? { stripeMonthlyPriceId: draft.stripeMonthlyPriceId.trim() }
           : {}),
@@ -938,11 +1002,12 @@ async function saveGlobalConfig() {
   }
 }
 
+// --- Lifecycle Bootstrap ---
 onMounted(async () => {
   if (workspace.isPlatformOwner) {
     await workspace.loadBackofficeData();
     configDraft.businessModePolicy = workspace.platformConfig.businessModePolicy ?? "open";
-    configDraft.defaultTrialDaysText = String(workspace.platformConfig.defaultTrialDays ?? 14);
+    configDraft.defaultTrialDaysText = String(workspace.platformConfig.defaultTrialDays ?? 30);
     configDraft.defaultGraceDaysText = String(workspace.platformConfig.defaultGraceDays ?? 7);
     configDraft.supportWhatsappNumber = workspace.platformConfig.supportWhatsappNumber;
     configDraft.supportEmail = workspace.platformConfig.supportEmail;

@@ -1,7 +1,16 @@
+/**
+ * Legacy-compatible Ollama settings adapter plus AI receipt extraction (`parseReceiptWithGemma`)
+ * and structured financial audits (`analyzeExpensesWithGemma`).
+ *
+ * Connected to:
+ * - Reads/writes `ai-provider.ts` config so desktop Ollama and cloud BYOK/Managed AI share one pipeline.
+ * - Used by receipt scanning (`src/components/ReceiptScanner.vue`), AI settings, and `tests/ollama.test.ts`.
+ */
 import type { PurchaseItem, Category } from "@/lib/types";
 import type { ReceiptSuggestion } from "@/lib/receipt";
 import { parseMoney, today } from "@/lib/finance";
 import { normalizeUnit } from "@/lib/products";
+import { validDate } from "@/lib/purchases";
 import {
   DEFAULT_OLLAMA_HOST,
   DEFAULT_OLLAMA_MODEL,
@@ -165,19 +174,25 @@ Return ONLY valid JSON. No conversational text, no markdown backticks.`;
   // Convert parsed response to ReceiptSuggestion with integer cents
   const merchant = (parsed.merchant || parsed.store || "Unknown Merchant").trim();
   let date = (parsed.date || "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today()) {
+  if (!validDate(date) || date > today()) {
     date = today();
   }
 
-  let totalAmount = 0;
-  const rawTotal = parsed.total ?? parsed.amount;
-  if (rawTotal !== undefined) {
-    try {
-      totalAmount = typeof rawTotal === "number" ? Math.round(rawTotal * 100) : parseMoney(String(rawTotal));
-    } catch {
-      totalAmount = 0;
+  const parseBoundedCents = (rawValue: unknown): number => {
+    if (typeof rawValue === "number") {
+      if (!Number.isFinite(rawValue) || rawValue < 0) return 0;
+      const centsValue = Math.round(rawValue * 100);
+      return centsValue <= 999999999 ? centsValue : 0;
     }
-  }
+    if (rawValue === undefined || rawValue === null) return 0;
+    try {
+      return parseMoney(String(rawValue));
+    } catch {
+      return 0;
+    }
+  };
+
+  let totalAmount = parseBoundedCents(parsed.total ?? parsed.amount);
 
   const items: PurchaseItem[] = [];
   if (Array.isArray(parsed.items)) {
@@ -185,27 +200,17 @@ Return ONLY valid JSON. No conversational text, no markdown backticks.`;
       const title = (rawItem.title || rawItem.name || "").trim();
       if (!title) continue;
 
-      let unitPrice = 0;
-      const rawPrice = rawItem.unitPrice ?? rawItem.price;
-      if (rawPrice !== undefined) {
-        try {
-          unitPrice = typeof rawPrice === "number" ? Math.round(rawPrice * 100) : parseMoney(String(rawPrice));
-        } catch {
-          unitPrice = 0;
-        }
-      }
+      const unitPrice = parseBoundedCents(rawItem.unitPrice ?? rawItem.price);
 
-      let quantity = Number(rawItem.quantity) || 1;
-      if (quantity <= 0) quantity = 1;
+      const rawQuantity = Number(rawItem.quantity);
+      const quantity =
+        Number.isFinite(rawQuantity) && rawQuantity > 0 && rawQuantity <= 10000
+          ? rawQuantity
+          : 1;
 
-      let discount = 0;
-      if (rawItem.discount) {
-        try {
-          discount = typeof rawItem.discount === "number" ? Math.round(rawItem.discount * 100) : parseMoney(String(rawItem.discount));
-        } catch {
-          discount = 0;
-        }
-      }
+      const discount = rawItem.discount ? parseBoundedCents(rawItem.discount) : 0;
+      const rawSize = Number(rawItem.size);
+      const size = Number.isFinite(rawSize) && rawSize > 0 && rawSize <= 10000 ? rawSize : 1;
 
       items.push({
         id: crypto.randomUUID(),
@@ -214,14 +219,18 @@ Return ONLY valid JSON. No conversational text, no markdown backticks.`;
         quantity,
         discount,
         unit: normalizeUnit(rawItem.unit),
-        size: Number(rawItem.size) || 1,
+        size,
       });
     }
   }
 
-  // If total wasn't parsed but items exist, compute total from items
+  // If total wasn't parsed but items exist, compute total in safe integer cents (matching `itemsTotal` in `purchases.ts`).
   if (totalAmount <= 0 && items.length > 0) {
-    totalAmount = items.reduce((sum, item) => sum + item.unitPrice * item.quantity - (item.discount || 0), 0);
+    totalAmount = items.reduce((sum, item) => {
+      const lineGross = Math.round(item.unitPrice * item.quantity);
+      const lineNet = Math.max(0, lineGross - (item.discount || 0));
+      return sum + lineNet;
+    }, 0);
   }
 
   const suggestedCategory = (parsed.category || "Groceries") as Category;

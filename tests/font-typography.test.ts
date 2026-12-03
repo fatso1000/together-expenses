@@ -1,3 +1,8 @@
+/**
+ * Source-text typography contract tests for `src/styles.css` and `src/main.ts`.
+ * Guards `--font-sans` (`Meiryo UI`) for body/PrimeVue components and `--font-heading`
+ * (`Richmond Display`) for display headings and PrimeVue card titles.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

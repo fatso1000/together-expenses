@@ -1,3 +1,8 @@
+/**
+ * E2E spec for the Shops directory (`/#/shops` → `src/views/Shops.vue` in `src/main.ts`):
+ * listing and searching saved shops, add/edit/delete CRUD flows, and launching a prefilled
+ * itemized purchase in the global expense drawer.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { ShopsPage } from "../pages/ShopsPage";
 import { ExpenseDrawerPage } from "../pages/ExpenseDrawerPage";

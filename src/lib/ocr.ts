@@ -1,3 +1,12 @@
+/**
+ * Client-side Tesseract.js OCR runner for receipt and shelf price-tag photos.
+ * Handles canvas cropping, abort cancellation, and 2-pass layout scoring.
+ *
+ * Connected to:
+ * - Called by `src/components/ReceiptScanner.vue` and shelf-price capture in `ProductsView.vue`.
+ * - Reconstructs column rows via `receiptRows` (`src/lib/ocr-layout.ts`) and scores receipt
+ *   coverage with `parseReceipt` / `receiptDifference` (`src/lib/receipt.ts`).
+ */
 import { createWorker, PSM } from "tesseract.js";
 import { parseReceipt, receiptDifference } from "@/lib/receipt";
 import { receiptRows } from "@/lib/ocr-layout";
@@ -116,7 +125,8 @@ export async function readReceipt(
     image.src = url;
     try {
       await withAbort(image.decode(), signal);
-    } catch {
+    } catch (reason) {
+      if (signal.aborted) throw reason;
       throw new Error(
         "This photo could not be opened. Use JPG/PNG or take another photo.",
       );
@@ -129,8 +139,8 @@ export async function readReceipt(
       throw new Error("Choose a larger receipt area.");
     const scale = Math.min(crop ? 2 : 1, 2800 / Math.max(width, height));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
     const context = canvas.getContext("2d");
     if (!context)
       throw new Error("Text reading is unavailable in this browser.");

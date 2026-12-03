@@ -92,10 +92,7 @@
               variant="text"
               size="small"
               class="inline-flex items-center gap-1.5 text-xs py-1 px-2"
-              @click="
-                store.rates.refresh();
-                convertUsdToNzd();
-              "
+              @click="refreshRateAndConvert"
             >
               <RefreshCw :size="13" />
               <span>{{ t("settings.updateConversion") }}</span>
@@ -174,6 +171,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Accounts & Salary settings view (`/settings/accounts`): configures Personal starting
+ * account balances (Global USD/NZD + NZ Savings) and weekly salary pay-day cycle,
+ * or delegates to `BusinessSettingsPanel.vue` when in Business mode.
+ *
+ * Connected to:
+ * - Persists via `store.saveAccountsAndSalary` (`src/stores/expenses.ts`).
+ * - Reads live FX rate from `store.rates` (`src/stores/rates.ts`) for USD->NZD conversion.
+ */
 import { shallowRef, ref, computed, watch } from "vue";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { parseOptionalMoney, parseIsoDate, formatIsoDate } from "@/lib/finance";
@@ -188,6 +194,7 @@ import DatePicker from "primevue/datepicker";
 import Message from "primevue/message";
 import type { DayOfWeek } from "@/lib/types";
 
+// --- Form State & Pay-Day Options ---
 const store = useExpenses();
 const error = shallowRef("");
 const accountsBusy = shallowRef(false);
@@ -222,6 +229,7 @@ const selectedPayDate = computed<Date | null>({
   },
 });
 
+// --- Store Sync & Currency Conversion ---
 watch(
   [() => store.accounts, () => store.salary],
   ([newAccounts, newSalary]) => {
@@ -256,11 +264,18 @@ function convertUsdToNzd() {
   }
 }
 
+async function refreshRateAndConvert() {
+  await store.rates.refresh();
+  convertUsdToNzd();
+}
+
+// --- Save Accounts & Salary Setup ---
 async function saveAccountsSetup() {
   accountsBusy.value = true;
   error.value = "";
   accountsSaved.value = false;
   try {
+    // All balances are stored as integer cents (`parseOptionalMoney`).
     const globalNZD = parseOptionalMoney(nzdInitial.value);
     const globalUSD = usdInitial.value.trim()
       ? parseOptionalMoney(usdInitial.value)
@@ -268,6 +283,7 @@ async function saveAccountsSetup() {
     const nzNZD = parseOptionalMoney(nzSavingsInitial.value);
     const salaryNZD = parseOptionalMoney(weeklySalaryInput.value);
 
+    // `globalManualNZD: true` preserves the user's explicit NZD starting balance instead of auto-recomputing from USD.
     await store.saveAccountsAndSalary(
       {
         globalInitialNZD: globalNZD,

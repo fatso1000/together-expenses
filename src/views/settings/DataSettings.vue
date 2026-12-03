@@ -279,6 +279,7 @@
 
           <div class="flex flex-wrap items-center gap-3">
             <Button
+              v-if="canDeleteWorkspaceData"
               severity="danger"
               variant="outlined"
               class="inline-flex items-center gap-2 min-h-11"
@@ -289,6 +290,7 @@
             </Button>
 
             <Button
+              v-if="!isCloudWorkspaceActive"
               type="button"
               severity="secondary"
               variant="outlined"
@@ -300,12 +302,13 @@
             </Button>
 
             <Button
-              v-if="store.isBusinessMode"
+              v-if="store.isBusinessMode && canDeleteWorkspaceData"
               type="button"
               severity="secondary"
               variant="text"
               class="inline-flex items-center gap-2 min-h-11"
-              @click="store.seedBusinessDemo()"
+              :disabled="seedingDemo"
+              @click="handleSeedBusinessDemo"
             >
               <span>{{ t("business.loadDemoData") }}</span>
             </Button>
@@ -321,6 +324,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Data & Backup settings view (`/settings/data`): shows record counts, mounts cloud/device sync,
+ * exports/restores JSON backups, surfaces pre-sync recovery snapshots, and hosts Danger Zone actions.
+ *
+ * Connected to:
+ * - Renders `src/components/data/DeviceSync.vue` for E2EE/cloud sync.
+ * - Reads/mutates ledger state via `src/stores/expenses.ts` (`restore`, `clearAll`, `undoDelete`, `resetAndSwitchMode`).
+ * - Validates JSON backup payloads via `parseBackup` (`src/lib/storage.ts`).
+ */
 import { computed, shallowRef, useTemplateRef } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -336,6 +348,8 @@ import {
   Upload,
 } from "lucide-vue-next";
 import DeviceSync from "@/components/data/DeviceSync.vue";
+import { useAuth } from "@/stores/auth";
+import { useWorkspace } from "@/stores/workspace";
 import { useExpenses, friendlyError } from "@/stores/expenses";
 import { downloadFile, today } from "@/lib/finance";
 import { parseBackup } from "@/lib/storage";
@@ -346,6 +360,8 @@ import Message from "primevue/message";
 import Tag from "primevue/tag";
 import { useConfirm } from "primevue/useconfirm";
 
+const auth = useAuth();
+const workspace = useWorkspace();
 const store = useExpenses();
 const router = useRouter();
 const confirm = useConfirm();
@@ -353,7 +369,30 @@ const { t } = useI18n();
 const error = shallowRef("");
 const draggingBackup = shallowRef(false);
 const restoreInput = useTemplateRef<HTMLInputElement>("restoreInput");
+const isCloudWorkspaceActive = computed(
+  () => auth.isAuthenticated && Boolean(workspace.activeWorkspace),
+);
+const canDeleteWorkspaceData = computed(
+  () =>
+    !workspace.isWriteBlocked &&
+    (!workspace.activeWorkspace || workspace.can("delete_records")),
+);
+const seedingDemo = shallowRef(false);
 
+async function handleSeedBusinessDemo() {
+  if (seedingDemo.value || !canDeleteWorkspaceData.value) return;
+  seedingDemo.value = true;
+  error.value = "";
+  try {
+    await store.seedBusinessDemo();
+  } catch (reason) {
+    error.value = friendlyError(reason);
+  } finally {
+    seedingDemo.value = false;
+  }
+}
+
+// --- Backup Export & Pre-Sync Recovery ---
 const recoveryBackupInfo = computed<{ raw: string; expenseCount: number } | null>(
   () => {
     // Re-evaluate whenever sync state changes
@@ -390,6 +429,7 @@ function exportRecoveryBackup() {
   );
 }
 
+// --- Backup Restore & File Validation ---
 async function restoreFile(file: File) {
   try {
     if (file.size > 10_000_000) {
@@ -436,6 +476,7 @@ async function onDropBackup(event: DragEvent) {
   await restoreFile(file);
 }
 
+// --- Danger Zone (Clear All & Mode Switch) ---
 function clear() {
   confirm.require({
     header: t("settings.dangerZoneTitle"),

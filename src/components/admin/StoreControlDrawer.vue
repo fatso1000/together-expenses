@@ -2,8 +2,10 @@
   <Drawer
     :visible="Boolean(target)"
     position="right"
+    :dismissable="!busy"
+    :closeOnEscape="!busy"
     class="w-full! sm:w-[640px]! max-w-full!"
-    @update:visible="(val) => { if (!val) emit('close'); }"
+    @update:visible="(val) => { if (!val && !busy) emit('close'); }"
   >
     <template #header>
       <div v-if="target" class="flex items-center justify-between gap-2 w-full min-w-0 pr-2">
@@ -740,6 +742,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Multi-tab Platform Owner inspector drawer for managing a client workspace's
+ * lifecycle, feature flags, Stripe/invoice billing, Managed AI quota, team, and CRM notes.
+ *
+ * Connected to:
+ * - Rendered inside `AdminBackofficeView.vue` (`/admin` route).
+ * - Dispatches admin mutations via `useWorkspace` (`src/stores/workspace.ts`) backed by
+ *   `functions/src/provisioning.ts`, `functions/src/stripe.ts`, and `functions/src/billing.ts`.
+ */
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { Ban, Download, Link2, Lock, Sparkles, Unlock } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -755,7 +766,7 @@ import Textarea from "primevue/textarea";
 import ToggleSwitch from "primevue/toggleswitch";
 import { useWorkspace } from "@/stores/workspace";
 import { friendlyError } from "@/stores/expenses";
-import { money, parseOptionalMoney, today } from "@/lib/finance";
+import { formatIsoDate, money, parseOptionalMoney, today } from "@/lib/finance";
 import type { AppMode, BusinessSize } from "@/lib/types";
 import {
   BUSINESS_SIZE_OPTIONS,
@@ -784,6 +795,7 @@ const emit = defineEmits<{
 const workspace = useWorkspace();
 const { t } = useI18n();
 
+// --- Inspector Tabs & Draft State ---
 type DrawerTab = "overview" | "access" | "billing" | "team" | "notes" | "audit";
 const drawerTab = shallowRef<DrawerTab>("overview");
 
@@ -841,6 +853,7 @@ const busy = shallowRef(false);
 const errorMsg = shallowRef("");
 const successMsg = shallowRef("");
 
+// --- Derived Metrics & Select Options ---
 const modeOptions = computed(() => [
   { value: "personal" as const, label: t("onboarding.personalBadge") },
   { value: "business" as const, label: t("onboarding.businessBadge") },
@@ -923,9 +936,18 @@ function statusSeverity(
   return "secondary";
 }
 
+// --- Sync Draft State on Target Change ---
 async function loadInspectorDetails(wsId: string) {
+  projectMembers.value = [];
+  projectInvoices.value = [];
+  projectAuditLogs.value = [];
+  projectAiUsage.value = null;
+  crmLeadSource.value = "";
+  crmNotes.value = "";
   try {
     const details = await workspace.adminFetchProjectDetails(wsId);
+    // Discard stale responses if the admin switched to a different store while fetching.
+    if (props.target?.id !== wsId) return;
     projectMembers.value = details.members;
     projectInvoices.value = details.invoices;
     projectAuditLogs.value = details.auditLogs;
@@ -1000,6 +1022,7 @@ function onPlanChanged() {
   }
 }
 
+// --- Lifecycle, Billing & Managed AI Actions ---
 async function enableStore(targetStatus: "active" | "complimentary") {
   if (!props.target) return;
   busy.value = true;
@@ -1082,10 +1105,25 @@ async function saveControls() {
     const selectedPlan = workspace.platformConfig.pricingPlans.find(
       (p) => p.id === planId.value,
     );
-    const resolvedPlanName =
-      planId.value === "personal-free"
-        ? "Personal Free"
-        : selectedPlan?.name ?? props.target.billing.planName;
+    let resolvedPlanName = props.target.billing.planName;
+    if (planId.value === "personal-free") {
+      resolvedPlanName = "Personal Free";
+    } else if (selectedPlan?.name) {
+      resolvedPlanName = selectedPlan.name;
+    }
+
+    const isStandingGood =
+      lifecycleStatus.value === "active" || lifecycleStatus.value === "complimentary";
+    const parsedOverdueRaw = Number.parseInt(overdueDaysText.value, 10);
+    const parsedOverdueDays = isStandingGood
+      ? 0
+      : Number.isFinite(parsedOverdueRaw)
+        ? Math.max(0, parsedOverdueRaw)
+        : 0;
+    const parsedGraceRaw = Number.parseInt(graceDaysText.value, 10);
+    const parsedGraceDays = Number.isFinite(parsedGraceRaw)
+      ? Math.max(0, parsedGraceRaw)
+      : 7;
 
     await workspace.adminUpdateWorkspace(props.target.id, {
       mode: workspaceMode.value,
@@ -1096,11 +1134,8 @@ async function saveControls() {
         planId: planId.value,
         planName: resolvedPlanName,
         monthlyBaseCents: parseOptionalMoney(monthlyFeeText.value),
-        overdueDays:
-          lifecycleStatus.value === "active" || lifecycleStatus.value === "complimentary"
-            ? 0
-            : Math.max(0, Number.parseInt(overdueDaysText.value, 10) || 0),
-        graceDays: Math.max(0, Number.parseInt(graceDaysText.value, 10) || 7),
+        overdueDays: parsedOverdueDays,
+        graceDays: parsedGraceDays,
       },
       ...(selectedPlan
         ? {
@@ -1181,13 +1216,11 @@ async function saveManagedAi() {
 }
 
 async function generateInvoice() {
-  if (!props.target) return;
+  if (!props.target || busy.value) return;
   busy.value = true;
   errorMsg.value = "";
   try {
-    const due = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10);
+    const due = formatIsoDate(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));
     const inv = await workspace.adminCreateAndSendInvoice({
       workspace: props.target,
       period: today().slice(0, 7),
@@ -1203,6 +1236,7 @@ async function generateInvoice() {
   }
 }
 
+// --- Team, CRM Notes, Banners & Snapshot Export ---
 async function assignUser() {
   if (!props.target || !assignEmail.value.trim()) return;
   busy.value = true;

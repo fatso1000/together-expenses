@@ -2,6 +2,8 @@
   <Drawer
     :visible="true"
     position="right"
+    :dismissable="!busy"
+    :closeOnEscape="!busy"
     class="w-full! sm:w-[540px]! max-w-full!"
     @update:visible="onVisibleChange"
   >
@@ -148,7 +150,7 @@
         <div class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[var(--surface-card)] border border-[var(--border)] text-xs">
           <span class="text-muted">{{ t("business.sales.calculatedTotal") }}</span>
           <strong class="text-base font-bold font-heading tabular-nums text-accent">
-            {{ money(computedSaleTotalCents, "NZD") }}
+            {{ money(finalChargedTotalCents, "NZD") }}
           </strong>
         </div>
       </div>
@@ -339,6 +341,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business POS sale and customer-tab drawer supporting quick totals,
+ * quick-tap catalog items, cash change calculation, and NZ 15% GST computation.
+ *
+ * Connected to:
+ * - Rendered in `App.vue` / `SalesView.vue` when `store.saleEditor` is active.
+ * - Uses `calculateGst`, `saleItemsTotal`, and `saleItemsCostTotal` (`src/lib/finance-business.ts`).
+ * - Persists sales and deducts product stock via `useExpenses().saveSale` (`src/stores/expenses.ts`).
+ */
 import { computed, ref, shallowRef } from "vue";
 import { BadgeDollarSign, Plus, Trash2 } from "lucide-vue-next";
 import Drawer from "primevue/drawer";
@@ -394,11 +405,30 @@ const emit = defineEmits<{
 const store = useExpenses();
 const { t } = useI18n();
 
+// --- Entry Type & Form State ---
 const entryType = shallowRef<"quick" | "items">(
   props.existing?.items?.length ? "items" : "quick",
 );
+// In GST-exclusive mode, `sale.amount` is stored as the customer-facing gross total
+// (`net + gstAmount`) so till cash-up and bank balances match real cash collected.
+// When editing an existing quick sale in GST-exclusive mode, show the pre-GST net amount.
+const isGstExclusiveEntry = computed(
+  () => Boolean(store.profile.gstRegistered) && store.profile.gstInclusive === false,
+);
+
+function resolveInitialQuickAmountCents(): number | null {
+  if (!props.existing) return null;
+  const shouldStripExclusiveGst =
+    isGstExclusiveEntry.value && props.existing.gstIncluded && props.existing.gstAmount;
+  if (shouldStripExclusiveGst) {
+    return Math.max(0, props.existing.amount - (props.existing.gstAmount ?? 0));
+  }
+  return props.existing.amount;
+}
+
+const initialQuickAmountCents = resolveInitialQuickAmountCents();
 const quickAmountText = shallowRef(
-  props.existing ? (props.existing.amount / 100).toFixed(2) : "",
+  initialQuickAmountCents !== null ? (initialQuickAmountCents / 100).toFixed(2) : "",
 );
 const lineItems = ref<LineRow[]>(
   props.existing?.items?.map((item) => ({
@@ -439,6 +469,7 @@ const cashTenderedText = shallowRef("");
 const busy = shallowRef(false);
 const failure = shallowRef("");
 
+// --- Select Options & Quick-Tap Catalog ---
 const entryTypeOptions = computed(() => [
   { value: "quick" as const, label: t("business.sales.quickSale") },
   { value: "items" as const, label: t("business.sales.itemizedSale") },
@@ -528,6 +559,7 @@ function onPickProduct(row: LineRow) {
   row.unitCost = product.defaultCost ?? 0;
 }
 
+// --- Line Items, Totals & NZ GST Preview ---
 const parsedSaleItems = computed<SaleItem[]>(() => {
   if (entryType.value !== "items") return [];
   const list: SaleItem[] = [];
@@ -569,7 +601,7 @@ const cashChangeDueCents = computed(() => {
   if (!cashTenderedText.value.trim()) return 0;
   try {
     const tendered = parseOptionalMoney(cashTenderedText.value);
-    return Math.max(0, tendered - computedSaleTotalCents.value);
+    return Math.max(0, tendered - finalChargedTotalCents.value);
   } catch {
     return 0;
   }
@@ -584,11 +616,21 @@ const previewGstCents = computed(() => {
   );
 });
 
+const finalChargedTotalCents = computed(() => {
+  // When prices are entered GST-exclusive, add GST on top to get the total charged to the customer.
+  if (isGstExclusiveEntry.value && gstIncluded.value) {
+    return computedSaleTotalCents.value + previewGstCents.value;
+  }
+  return computedSaleTotalCents.value;
+});
+
+// --- Submit & Stock/Sales Persistence ---
 function onVisibleChange(visible: boolean) {
-  if (!visible) emit("close");
+  if (!visible && !busy.value) emit("close");
 }
 
 async function submit() {
+  if (busy.value) return;
   failure.value = "";
   busy.value = true;
   try {
@@ -597,10 +639,35 @@ async function submit() {
     let costTotal: number | undefined;
 
     if (entryType.value === "items") {
-      if (!parsedSaleItems.value.length) {
+      const validatedItems: SaleItem[] = [];
+      for (let i = 0; i < lineItems.value.length; i += 1) {
+        const row = lineItems.value[i];
+        const title = row.title.trim();
+        const isCompletelyBlank =
+          !title && !row.priceText.trim() && (row.qtyText.trim() === "" || row.qtyText.trim() === "1");
+        if (isCompletelyBlank) continue;
+        if (!title) {
+          throw new Error(`Item #${i + 1}: enter a product or item name.`);
+        }
+        const qty = Number(row.qtyText);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw new Error(`Item #${i + 1}: enter a quantity greater than zero.`);
+        }
+        const unitPrice = parseOptionalMoney(row.priceText);
+        validatedItems.push({
+          id: row.id,
+          ...(row.productId ? { productId: row.productId } : {}),
+          title,
+          unit: "each",
+          quantity: qty,
+          unitPrice,
+          unitCost: row.unitCost,
+        });
+      }
+      if (!validatedItems.length) {
         throw new Error(t("business.sales.itemsRequiredError"));
       }
-      items = parsedSaleItems.value;
+      items = validatedItems;
       amount = saleItemsTotal(items);
       if (amount <= 0) {
         throw new Error(t("business.sales.amountRequiredError"));
@@ -610,13 +677,24 @@ async function submit() {
       amount = parseMoney(quickAmountText.value);
     }
 
+    const gstApplies = Boolean(store.profile.gstRegistered && gstIncluded.value);
+    const gstAmount = gstApplies
+      ? calculateGst(
+          amount,
+          store.profile.gstRatePercent ?? 15,
+          store.profile.gstInclusive ?? true,
+        )
+      : 0;
+    const chargedAmount =
+      gstApplies && isGstExclusiveEntry.value ? amount + gstAmount : amount;
+
     const date = formatIsoDate(selectedDate.value) || today();
     const dueIso =
       status.value === "pending" ? formatIsoDate(dueDate.value) || undefined : undefined;
 
     await store.saveSale(
       {
-        amount,
+        amount: chargedAmount,
         currency: "NZD",
         paymentMethod: paymentMethod.value,
         accountId: accountId.value,
@@ -627,8 +705,8 @@ async function submit() {
         ...(dueIso ? { dueDate: dueIso } : {}),
         ...(items ? { items } : {}),
         ...(costTotal !== undefined ? { costTotal } : {}),
-        gstIncluded: Boolean(store.profile.gstRegistered && gstIncluded.value),
-        gstAmount: previewGstCents.value,
+        gstIncluded: gstApplies,
+        gstAmount,
         category: category.value,
         date,
         note: note.value.trim(),

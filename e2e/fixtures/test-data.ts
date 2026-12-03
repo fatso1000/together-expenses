@@ -1,3 +1,8 @@
+/**
+ * Factory for seeded `AppData` (`src/lib/types.ts`) used across Playwright E2E specs.
+ * Supplies sample accounts, salary, shops, products, expenses, frequent payments, savings,
+ * and custom categories matching `src/lib/storage.ts` v4 defaults.
+ */
 import type { AppData } from "@/lib/types";
 
 export function createMockAppData(currentMonth = new Date().toISOString().slice(0, 7)): AppData {

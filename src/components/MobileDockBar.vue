@@ -30,6 +30,13 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Fixed mobile bottom navigation dock rendered on narrow viewports.
+ *
+ * Connected to:
+ * - Rendered in `App.vue` using navigation items supplied by the active mode.
+ * - Uses `RouterLink` and highlights `/settings/*` sub-routes under `/settings`.
+ */
 import type { Component } from "vue";
 import { RouterLink } from "vue-router";
 

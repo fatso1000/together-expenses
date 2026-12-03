@@ -25,6 +25,12 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Highlighted or outlined summary card wrapper built on PrimeVue `Card`.
+ *
+ * Connected to:
+ * - Used across `Dashboard.vue`, `Reports.vue`, and re-exported by `src/components/TotalCard.vue`.
+ */
 import Card from "primevue/card";
 
 export interface TotalCardProps {

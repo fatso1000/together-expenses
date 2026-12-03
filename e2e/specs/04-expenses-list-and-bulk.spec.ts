@@ -1,3 +1,8 @@
+/**
+ * E2E spec for the Expenses ledger (`/#/expenses` → `src/views/Expenses.vue` in
+ * `src/main.ts`): period toggles, search/category/account filters, sorting, inline
+ * account switching, bulk entry, quick repeat, deletion, and CSV export.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { ExpensesPage } from "../pages/ExpensesPage";
 import { ExpenseDrawerPage } from "../pages/ExpenseDrawerPage";

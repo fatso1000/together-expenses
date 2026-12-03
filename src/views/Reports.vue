@@ -886,6 +886,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Reports & Analytics view (`/reports`): renders `BusinessReportsView.vue` in Business mode,
+ * or the Personal analytics studio with timeframe pickers, AI-reordered sections, charts, and CSV export.
+ *
+ * Connected to:
+ * - Reads expenses, savings credits, limits, and accounts from `src/stores/expenses.ts`.
+ * - Runs AI layout/alert analysis via `analyzeReportWithAi` (`src/lib/ai-reports.ts`).
+ * - Uses finance helpers (`src/lib/finance.ts`) and renders chart components under `src/components/reports/`.
+ */
 import BusinessReportsView from "@/components/business/BusinessReportsView.vue";
 import { computed, ref, shallowRef } from "vue";
 import { RouterLink } from "vue-router";
@@ -953,6 +962,7 @@ import BudgetVarianceChart from "@/components/reports/BudgetVarianceChart.vue";
 import AccountCashflowChart from "@/components/reports/AccountCashflowChart.vue";
 import SpendingVsSavingsChart from "@/components/reports/SpendingVsSavingsChart.vue";
 
+// --- Report Period & Date Pickers ---
 const store = useExpenses();
 const providerInfo = ref(getActiveProviderDisplay());
 
@@ -1048,6 +1058,7 @@ function applyCustomPreset(preset: "last30" | "last90" | "ytd") {
   }
 }
 
+// --- Date Range & Period Summary Metrics ---
 const activeDateRange = computed<{ start?: string; end?: string }>(() => {
   if (mode.value === "week") {
     return { start: store.weekStart, end: store.weekEnd };
@@ -1184,7 +1195,7 @@ const currentPeriodKey = computed(
     `${mode.value}:${activeDateRange.value.start ?? "all"}:${activeDateRange.value.end ?? "all"}:${rows.value.length}:${periodSavingsRecords.value.length}`,
 );
 
-// Dynamic Section Ordering via AI Money Advisor
+// --- AI Money Advisor Dynamic Section Ordering ---
 const availableSections = computed<ReportSectionId[]>(() =>
   DEFAULT_REPORT_SECTION_ORDER.filter((id) => {
     if (id === "budget_variance") return store.categoryLimits.length > 0;
@@ -1288,6 +1299,7 @@ function scrollToSection(sectionId: ReportSectionId) {
   target?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+// --- AI Digest Builder & Analysis ---
 function buildReportDigest(): ReportDigestForAi {
   const catRows = categoryTotals(rows.value, store.allCategories);
   const mult = budgetMultiplier.value;
@@ -1358,18 +1370,24 @@ async function runAiReportAnalysis() {
   }
 }
 
-function exportCsv() {
-  const filename =
-    mode.value === "week"
-      ? `report-week-${store.weekStart}.csv`
-      : mode.value === "year"
-        ? `report-year-${store.month.slice(0, 4)}.csv`
-        : mode.value === "all"
-          ? "report-all-time.csv"
-          : mode.value === "custom"
-            ? `report-${from.value}-to-${to.value}.csv`
-            : `report-month-${store.month}.csv`;
+// --- CSV Export ---
+function resolveExportFilename(): string {
+  if (mode.value === "week") {
+    return `report-week-${store.weekStart}.csv`;
+  }
+  if (mode.value === "year") {
+    return `report-year-${store.month.slice(0, 4)}.csv`;
+  }
+  if (mode.value === "all") {
+    return "report-all-time.csv";
+  }
+  if (mode.value === "custom") {
+    return `report-${from.value}-to-${to.value}.csv`;
+  }
+  return `report-month-${store.month}.csv`;
+}
 
-  downloadFile(filename, csv(rows.value), "text/csv;charset=utf-8");
+function exportCsv() {
+  downloadFile(resolveExportFilename(), csv(rows.value), "text/csv;charset=utf-8");
 }
 </script>

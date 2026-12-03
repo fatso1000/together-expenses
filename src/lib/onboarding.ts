@@ -1,3 +1,11 @@
+/**
+ * First-run onboarding visibility rules and setup payload application onto `AppData`.
+ *
+ * Connected to:
+ * - Driven by `src/composables/useOnboardingSetup.ts` and committed via `src/stores/expenses.ts`.
+ * - Uses `createNzBusinessDemoData` (`src/lib/demo-data.ts`), `defaultProfile` /
+ *   `defaultAccountsForMode` (`src/lib/storage.ts`), and `tests/onboarding.test.ts`.
+ */
 import type {
   AllocationPlan,
   AppData,

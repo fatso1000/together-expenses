@@ -1,3 +1,9 @@
+/**
+ * Unit and source-text tests for `src/lib/onboarding.ts`, `src/App.vue`, `src/views/Onboarding.vue`,
+ * `DeviceSync.vue`, and `src/locales/{en,es}.json`.
+ * Guards fresh-install onboarding gating, EN/ES locale key parity for `onboarding`/`sync`/`intro`,
+ * and wiring of `ProductIntroLanding`, `WorkspaceBlockedGate`, and canonical sync links.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -1,3 +1,8 @@
+/**
+ * Source-text CSS performance guard tests for `src/styles.css`.
+ * Prevents reintroducing heavy ambient fluid mesh keyframes (`floatOrb`) or expensive
+ * `backdrop-filter: blur(...)` rules on glass tokens and expense drawer dialogs.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

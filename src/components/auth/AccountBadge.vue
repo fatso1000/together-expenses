@@ -59,6 +59,13 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Compact authentication status button showing signed-in user, sign-in
+ * trigger, or local-only mode indicator.
+ *
+ * Connected to:
+ * - Consumes `useAuth` (`src/stores/auth.ts`) to trigger sign-out or open `AuthModal.vue`.
+ */
 import { LogIn, ShieldCheck, UserCheck } from "lucide-vue-next";
 import Button from "primevue/button";
 import { useAuth } from "@/stores/auth";

@@ -229,6 +229,7 @@
                 <Pencil :size="15" />
               </Button>
               <Button
+                v-if="canDeleteProducts"
                 type="button"
                 variant="text"
                 severity="danger"
@@ -236,7 +237,7 @@
                 rounded
                 :aria-label="t('common.delete')"
                 :title="t('common.delete')"
-                @click="store.removeProduct(product.id)"
+                @click="confirmRemoveProduct(product)"
               >
                 <Trash2 :size="15" />
               </Button>
@@ -608,6 +609,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business Inventory & Catalog workspace: stock valuation KPIs, item CRUD, stock adjustments (`StockMovement`), CSV bulk import, and supplier reorder lists.
+ * Rendered by `Products.vue` when in Business mode.
+ * Connects to `useExpenses` (`saveProduct`, `adjustProductStock`, `bulkImportProducts`), `src/lib/finance-business.ts`, and `src/lib/products.ts`.
+ */
 import { computed, reactive, ref, shallowRef, useTemplateRef } from "vue";
 import {
   ArrowUpDown,
@@ -632,7 +638,9 @@ import Select from "primevue/select";
 import Tag from "primevue/tag";
 import Textarea from "primevue/textarea";
 import ToggleSwitch from "primevue/toggleswitch";
+import { useConfirm } from "primevue/useconfirm";
 import { useExpenses, friendlyError } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { money, parseOptionalMoney } from "@/lib/finance";
 import {
   buildSupplierReorderList,
@@ -643,8 +651,38 @@ import { units, productId } from "@/lib/products";
 import { useI18n } from "@/lib/i18n";
 import type { Product, Unit } from "@/lib/types";
 
+// --- Store, Filter & Catalog List State ---
 const store = useExpenses();
+const workspace = useWorkspace();
+const confirm = useConfirm();
 const { t } = useI18n();
+const savingProduct = shallowRef(false);
+const savingAdjustment = shallowRef(false);
+
+const canDeleteProducts = computed(
+  () =>
+    !workspace.isWriteBlocked &&
+    (!workspace.activeWorkspace || workspace.can("delete_records")),
+);
+
+function confirmRemoveProduct(product: Product) {
+  if (!canDeleteProducts.value) return;
+  confirm.require({
+    header: t("common.delete"),
+    message: `${t("common.delete")} ${product.title}?`,
+    acceptLabel: t("common.delete"),
+    rejectLabel: t("common.cancel"),
+    acceptProps: { severity: "danger" },
+    rejectProps: { severity: "secondary", variant: "outlined" },
+    accept: async () => {
+      try {
+        await store.removeProduct(product.id);
+      } catch (reason) {
+        store.error = friendlyError(reason);
+      }
+    },
+  });
+}
 
 const filter = shallowRef<"all" | "low" | "tracked" | "services">("all");
 const query = shallowRef("");
@@ -700,7 +738,7 @@ const supplierOptions = computed(() =>
   store.shops.map((s) => ({ value: s.id, label: s.name })),
 );
 
-// Add / Edit Product Drawer
+// --- Add / Edit Product Drawer ---
 const productDrawerOpen = shallowRef(false);
 const editingProduct = ref<Product | null>(null);
 const formError = shallowRef("");
@@ -716,6 +754,7 @@ const form = reactive({
   preferredSupplierId: "" as string | null,
 });
 
+// Preview margin while typing cost/selling prices; invalid partial text defaults safely to 0.
 const liveMargin = computed(() => {
   let cost = 0;
   let sell = 0;
@@ -748,21 +787,37 @@ function openProductDrawer(existing?: Product) {
 }
 
 async function submitProduct() {
+  if (savingProduct.value) return;
+  savingProduct.value = true;
   formError.value = "";
   try {
     const title = form.title.trim();
     if (!title) throw new Error("Enter a product or service name.");
+
     const defaultCost = parseOptionalMoney(form.costText);
     const sellingPrice = parseOptionalMoney(form.sellText);
-    const stockQuantity = Number(form.qtyText) || 0;
-    const reorderLevel = Math.max(0, Number(form.reorderText) || 0);
+    let stockQuantity = 0;
+    let reorderLevel = 0;
+    if (form.trackStock) {
+      const qtyRaw = form.qtyText.trim();
+      stockQuantity = qtyRaw === "" ? 0 : Number(qtyRaw);
+      if (!Number.isFinite(stockQuantity) || stockQuantity < 0) {
+        throw new Error("Enter a valid non-negative stock quantity.");
+      }
+      const reorderRaw = form.reorderText.trim();
+      reorderLevel = reorderRaw === "" ? 0 : Number(reorderRaw);
+      if (!Number.isFinite(reorderLevel) || reorderLevel < 0) {
+        throw new Error("Enter a valid non-negative reorder level.");
+      }
+    }
+    const trimmedSku = form.sku.trim();
 
     await store.saveProduct({
       id: editingProduct.value?.id ?? productId(title),
       title,
       aliases: editingProduct.value?.aliases ?? [],
       unit: form.unit,
-      ...(form.sku.trim() ? { sku: form.sku.trim() } : {}),
+      ...(trimmedSku ? { sku: trimmedSku } : {}),
       defaultCost,
       sellingPrice,
       trackStock: form.trackStock,
@@ -774,10 +829,12 @@ async function submitProduct() {
     productDrawerOpen.value = false;
   } catch (reason) {
     formError.value = friendlyError(reason);
+  } finally {
+    savingProduct.value = false;
   }
 }
 
-// Stock Adjustment Drawer
+// --- Stock Adjustment Drawer (emits StockMovement via useExpenses.adjustProductStock) ---
 const adjustDrawerOpen = shallowRef(false);
 const adjustingProduct = ref<Product | null>(null);
 const adjustReason = shallowRef<"restock" | "waste" | "stocktake" | "adjustment">("restock");
@@ -802,11 +859,23 @@ function openAdjustDrawer(product: Product) {
 }
 
 async function submitAdjustment() {
-  if (!adjustingProduct.value) return;
+  if (savingAdjustment.value || !adjustingProduct.value) return;
+  savingAdjustment.value = true;
   adjustError.value = "";
+
   try {
-    const num = Number(adjustQtyText.value);
+    const rawQty = adjustQtyText.value.trim();
+    if (!rawQty) throw new Error("Enter a valid quantity.");
+    const num = Number(rawQty);
     if (!Number.isFinite(num)) throw new Error("Enter a valid quantity.");
+    if (adjustReason.value === "stocktake" && num < 0) {
+      throw new Error("Stocktake count cannot be negative.");
+    }
+    if ((adjustReason.value === "restock" || adjustReason.value === "waste") && num <= 0) {
+      throw new Error("Enter a quantity greater than zero.");
+    }
+
+    // Convert user input into a signed stock delta: stocktake accepts the new exact count on hand.
     let delta = num;
     if (adjustReason.value === "waste") {
       delta = -Math.abs(num);
@@ -815,6 +884,8 @@ async function submitAdjustment() {
     } else if (adjustReason.value === "stocktake") {
       delta = num - (adjustingProduct.value.stockQuantity ?? 0);
     }
+
+    // Persists a `StockMovement` record and updates the product's `stockQuantity` in `useExpenses`.
     await store.adjustProductStock({
       productId: adjustingProduct.value.id,
       delta,
@@ -824,10 +895,12 @@ async function submitAdjustment() {
     adjustDrawerOpen.value = false;
   } catch (reason) {
     adjustError.value = friendlyError(reason);
+  } finally {
+    savingAdjustment.value = false;
   }
 }
 
-// Bulk CSV Import Dialog
+// --- Bulk CSV Catalog Import Dialog ---
 const csvDialogOpen = shallowRef(false);
 const csvText = shallowRef("");
 const csvError = shallowRef("");
@@ -838,6 +911,7 @@ async function handleCsvFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
+
   try {
     csvText.value = await file.text();
     csvError.value = "";
@@ -857,18 +931,22 @@ async function runCsvImport() {
       .map((l) => l.trim())
       .filter(Boolean);
     const parsed: Array<Omit<Product, "id" | "aliases">> = [];
+
     for (const line of lines) {
+      // Expected CSV columns: Name, SKU, Cost, Price, Stock, Reorder.
       const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
       const title = cols[0];
       if (!title || title.toLowerCase() === "name" || title.toLowerCase() === "title") {
         continue;
       }
+
       const sku = cols[1] || undefined;
       const defaultCost = cols[2] ? parseOptionalMoney(cols[2]) : 0;
       const sellingPrice = cols[3] ? parseOptionalMoney(cols[3]) : 0;
       const stockQuantity = cols[4] ? Number(cols[4]) || 0 : 0;
       const reorderLevel = cols[5] ? Math.max(0, Number(cols[5]) || 0) : 0;
       const trackStock = stockQuantity > 0 || reorderLevel > 0;
+
       parsed.push({
         title,
         unit: "each",
@@ -879,14 +957,17 @@ async function runCsvImport() {
         ...(trackStock ? { stockQuantity, reorderLevel } : {}),
       });
     }
+
     if (!parsed.length) {
       throw new Error("No valid product rows found. Use format: Name, SKU, Cost, Price, Stock, Reorder");
     }
+
     const added = await store.bulkImportProducts(parsed);
     if (added === 0) {
       csvError.value = "All listed products already exist or catalog limit was reached.";
       return;
     }
+
     csvText.value = "";
     csvDialogOpen.value = false;
   } catch (reason) {
@@ -896,7 +977,7 @@ async function runCsvImport() {
   }
 }
 
-// Reorder List Dialog
+// --- Supplier Reorder List Dialog ---
 const reorderDialogOpen = shallowRef(false);
 const copiedReorder = shallowRef(false);
 const reorderGroups = computed(() =>
@@ -906,6 +987,7 @@ const reorderGroups = computed(() =>
 async function copyReorderText() {
   const text = formatReorderListText(reorderGroups.value);
   if (!text) return;
+
   try {
     await navigator.clipboard.writeText(text);
     copiedReorder.value = true;
@@ -913,7 +995,7 @@ async function copyReorderText() {
       copiedReorder.value = false;
     }, 2200);
   } catch {
-    // Clipboard unavailable
+    // Clipboard access may be blocked in non-HTTPS or restricted contexts; dialog remains readable.
   }
 }
 </script>

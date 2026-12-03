@@ -1,3 +1,8 @@
+/**
+ * Live Pinia store tests for payday-anchored weekly cycles in `src/stores/expenses.ts`.
+ * Verifies Monday–Sunday default cycles, dynamic shifting via `saveSalary`/`saveWeeklyBudgetAndSalary`/
+ * `saveAccountsAndSalary`, week boundary expense filtering, and `nextWeek`/`previousWeek` navigation.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 

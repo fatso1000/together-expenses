@@ -34,8 +34,9 @@ All tasks follow a strict lifecycle:
 
 4.  **Implement to Pass Tests (Green Phase):**
 
-    -   Write the minimum amount of application code necessary to make the
-        failing tests pass.
+    -   Write the simplest **readable** application code needed to make the
+        failing tests pass (follow `conductor/code_styleguides/human-readable-code.md`;
+        never compress logic into dense one-liners just to minimize line count).
     -   Run the test suite again and confirm that all tests now pass. This is
         the "Green" phase.
 

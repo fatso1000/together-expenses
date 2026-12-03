@@ -154,6 +154,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * On-device receipt image cropper and OCR scanner with optional AI-assisted
+ * line-item extraction and deterministic regex fallback.
+ *
+ * Connected to:
+ * - Rendered inside `ExpenseForm.vue` (mobile dock & desktop stage) when in receipt mode.
+ * - Flow: `readReceipt` (`src/lib/ocr.ts`) -> `parseReceiptWithGemma` (`src/lib/ollama.ts`)
+ *   or `parseReceipt` (`src/lib/receipt.ts`) -> emits `@result` to `ExpenseForm.vue`.
+ */
 import { shallowRef, reactive, computed, onUnmounted, useTemplateRef } from "vue";
 import { Camera, ImagePlus, ScanLine, Sparkles } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -240,14 +249,35 @@ async function scan() {
         suggestion = parseReceipt(text);
       }
 
-      const reader = new FileReader();
-      reader.onload = () => {
-        emit("result", suggestion, reader.result as string);
-      };
-      reader.onerror = () => {
-        emit("result", suggestion, preview.value);
-      };
-      reader.readAsDataURL(file);
+      // Await FileReader with AbortSignal support so cancelling/unmounting never emits a stale or revoked blob URL.
+      const imageDataUrl = await new Promise<string>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(new DOMException("Reading cancelled.", "AbortError"));
+          return;
+        }
+        const reader = new FileReader();
+        const onAbort = () => {
+          try {
+            reader.abort();
+          } catch {
+            // ignore abort error
+          }
+          reject(new DOMException("Reading cancelled.", "AbortError"));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        reader.onload = () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(typeof reader.result === "string" ? reader.result : preview.value);
+        };
+        reader.onerror = () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(preview.value);
+        };
+        reader.readAsDataURL(file);
+      });
+      if (!signal.aborted) {
+        emit("result", suggestion, imageDataUrl);
+      }
     }
   } catch (reason) {
     if (!signal.aborted)

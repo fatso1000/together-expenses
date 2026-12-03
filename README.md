@@ -1,41 +1,55 @@
-# Daily expenses
+# Together Expenses (`together-expenses`)
 
-Free personal expense tracker for web, iPhone and Android. Installable PWA, no login.
+New Zealand–focused **Personal Finance & Local Business Operations** Progressive Web App (PWA) built with Vue 3, TypeScript, Pinia, PrimeVue 5, Tailwind CSS 4, Firebase (Auth, Firestore, Cloud Functions v2), and Stripe.
 
-- Quick totals, itemized purchases, receipt photos, repeat purchases and reviewed bulk entry.
-- Independent product catalog with aliases and matching suggestions; shops are separate. New receipt/manual items are remembered when the expense is saved.
-- Pack sizes, fractional quantities, kg/g/lb/oz, L/ml, m/cm and each. Optional line discounts and signed receipt adjustments.
-- All new expenses are NZD. USD is display-only using the latest available daily Frankfurter reference rate, with its date and cached status shown.
-- Recurring Monday–Sunday spending limit, dashboard, reports, CSV export and JSON backup/restore.
-- Price history normalized to compatible units, with cheaper/higher warnings relative to previous purchases. Receipt-wide adjustments are excluded from product unit-price comparisons.
-- Live camera, shelf-label photo or typed price comparison. No comparison is saved as a purchase automatically.
-- Optional encrypted Firebase synchronization through a private device connection link. No Firebase Authentication or paid AI API.
+> **New to the codebase?**
+> - Visual app purpose & workflow guide: [`docs/APP_WORKFLOW_AND_PURPOSE.md`](./docs/APP_WORKFLOW_AND_PURPOSE.md) (interactive browser map: [`docs/app-workflow-map.html`](./docs/app-workflow-map.html))
+> - Coding & comment rules (for humans & AI agents): [`AGENTS.md`](./AGENTS.md) and [`conductor/code_styleguides/human-readable-code.md`](./conductor/code_styleguides/human-readable-code.md)
+> - Firebase, Stripe, Resend & deployment instructions: [`SETUP.md`](./SETUP.md)
 
-## Start
+---
 
-Open https://expenses-tracker-fec08.web.app. See SETUP.md for connecting devices and using measurements.
+## Two Modes in One App
 
-Use pnpm 11.5.0: `pnpm install`, `pnpm dev`, `pnpm test`, `pnpm build`.
-`pnpm deploy` builds and publishes hosting and Firestore rules to expenses-tracker-fec08. Firebase CLI sign-in is required for deployment, not app usage. Public Firebase configuration is included; no environment variables are required.
+### Personal Finance Mode (`mode: "personal"`)
+- **Daily Entry & Receipt OCR:** Quick totals, itemized purchases, repeat payments, bulk entry, and local in-browser Tesseract.js receipt scanning (images are never uploaded).
+- **Money Plan & Weekly Limit:** Payday allocation split (bills, spending, savings, investments), recurring weekly limit, savings goal buckets, and multi-account tracking.
+- **Product Catalog & Price History:** Unit-price normalization (`kg/g/lb/oz`, `L/ml`, `m/cm`, `each`), cheaper/higher alerts, and live shelf-label camera comparison.
+- **Multi-Currency Display:** NZD base currency with optional USD display conversion via cached daily Frankfurter reference rates.
+- **Reports & AI Advisor:** Interactive spending charts, CSV export, JSON backup/restore, and optional AI spending advisor (local Ollama or BYOK Gemini/OpenAI/Claude).
 
-## Receipt and camera reading
+### Local NZ Business Mode (`mode: "business"`)
+- **POS Sales & Daily Till Close:** Fast cash/EFTPOS/bank/tab sales, WhatsApp tax receipts, unpaid receivables tracking, and end-of-day cash reconciliation.
+- **Inventory & Automatic Stock Ledger:** Stock-tracked products vs services, automatic `StockMovement` history on every sale/restock/edit/reversal, margin tracking, CSV import, and supplier reorder lists.
+- **NZ 15% GST & P&L Lite:** Built-in NZ GST calculations, P&L Lite dashboard, and accountant-ready CSV exports.
+- **Multi-Tenant Teams & Billing:** Multi-workspace accounts (`store_owner`, `store_admin`, `manager`, `staff`, `viewer`), 30-day business trials, Stripe Checkout & Customer Portal subscriptions, manual NZ bank-transfer invoicing, daily NZT billing & low-stock digests, and a Platform Owner Backoffice (`/admin`).
 
-Tesseract.js runs locally in a browser worker. English model and WebAssembly assets download from the app's hosting on first use and may be cached by the browser. Images and camera frames are not uploaded or retained. Live scanning processes successive frames after the previous scan finishes; speed depends on the device. Stopping, closing or backgrounding the camera releases it.
+---
 
-This is OCR plus parsing, not a language model. Check product matches, prices, quantities, dates, discounts and totals. Ambiguous shelf prices require selection. Recognition works best with a sharp, well-lit label or receipt. HEIC decoding depends on the browser; use JPG/PNG if needed. Physical iPhone camera behavior remains unverified.
+## Local Development & Scripts
 
-## Data and synchronization
+Use **pnpm 11.5.0**:
 
-Local data remains under `daily-expenses-v1`; validated v1/v2 backups migrate to v3 without resetting expenses. Old monthly limits remain in backups but are not reinterpreted as weekly limits. Existing USD expenses convert once at the available reference rate, retaining original amount and conversion metadata; review actual NZD paid if it differs.
+```bash
+pnpm install        # Install frontend dependencies
+pnpm dev            # Prepare OCR assets and start Vite on http://127.0.0.1:8080
+pnpm test           # Run Node unit & governance tests (tests/*.test.ts)
+pnpm build          # Prepare OCR assets, type-check (vue-tsc), and build dist/
+pnpm test:e2e       # Run Playwright end-to-end tests
+```
 
-On the device holding your records, choose Data → Sync this database. Connect other devices with the resulting private link. Joining replaces that device's current records with the shared database after confirmation and keeps a local recovery backup. It does not merge independent device histories.
+Cloud Functions (`functions/`, Node 22, region `australia-southeast1`):
 
-Records are AES-GCM encrypted before transmission. The private link contains the encryption key in its URL fragment; Firebase stores encrypted records under an unguessable key-derived database identifier. Anyone holding the link can access and change the database. Keep it private and keep a backup; there is no account recovery. The rules deny other collections and public database directory listing.
+```bash
+cd functions && npm install && npm run build
+```
 
-Connected saves require internet. Live snapshots update connected devices; revision checks reject conflicting concurrent writes to the same record. Different records can update independently. Local-only use remains available before connecting. Browser caches can be evicted, so export backups regularly. Restoring or deleting shared records affects connected devices.
+See [`SETUP.md`](./SETUP.md) for `.env.local`, `functions/.env`, Firebase rules/indexes deployment, Stripe webhook configuration, and granting Platform Owner access.
 
-The existing Firebase Spark plan and free reference-rate service require no paid subscription. Free service quotas still apply.
+---
 
-## Pak'n'Save catalog
+## Data Storage & Privacy
 
-No full catalog has been imported. Product range and prices are store-specific; a supported free bulk feed was not found during investigation. A store selection and reliable data source are needed before implementing a complete catalog import. Current comparisons use your saved purchases, not purported supermarket-wide prices.
+- **Signed-in Cloud Workspaces (`VITE_ENABLE_AUTH=true`):** Data is stored per workspace in Cloud Firestore (`workspaces/{workspaceId}/*`) with multi-tab IndexedDB offline caching (`persistentLocalCache`) and role-based security rules (`firestore.rules`).
+- **Local-Only & Legacy Encrypted Device Sync:** When running without cloud auth (`VITE_ENABLE_AUTH=false`), data stays in `localStorage["daily-expenses-v1"]` (schema `v5`, backward-compatible with `v1`–`v5` backups). Optional AES-GCM zero-knowledge sync over a private URL-fragment key remains available in **Settings → Data**.
+- **On-Device OCR:** Tesseract.js downloads English language + WebAssembly assets from app hosting on first use and processes receipt/shelf photos locally in a browser worker.

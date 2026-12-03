@@ -1,3 +1,8 @@
+/**
+ * Unit tests for `src/lib/sync-link.ts` E2EE sync key parsing and link formatting.
+ * Guards extraction of 64-char hex keys from canonical `/settings/data?connect=` and legacy
+ * `/settings?connect=` URLs, rejection of malformed keys, and `••••` prefix masking.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

@@ -54,7 +54,9 @@
     "loading": "Cargando…",
     "loadingWorkspace": "Cargando tu espacio…",
     "retry": "Reintentar",
-    "refresh": "Actualizar"
+    "refresh": "Actualizar",
+    "view": "Ver",
+    "add": "Agregar"
   },
   "dashboard": {
     "quickAmount": "Monto rápido",
@@ -311,7 +313,8 @@
     "receiptStagePrompt": "Previsualización de Ticket y Transcripción",
     "receiptStageDesc": "Escaneá o subí un ticket en papel para comparar los productos uno al lado del otro.",
     "filtersToggle": "Filtros",
-    "note": "Nota"
+    "note": "Nota",
+    "account": "Cuenta"
   },
   "reports": {
     "title": "Reportes",
@@ -468,6 +471,7 @@
     "previewExpenses": "Previsualizar gastos"
   },
   "categories": {
+    "title": "Categorías",
     "managerTitle": "Administrar Categorías",
     "newCategory": "Nueva categoría",
     "editCategory": "Editar categoría",

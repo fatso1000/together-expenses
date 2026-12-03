@@ -187,6 +187,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Bottom-drawer shelf price checker supporting live camera OCR (`LivePriceCamera.vue`), photo crop OCR (`src/lib/ocr.ts`), and manual comparison.
+ * Rendered by `ProductCatalog.vue` when the user taps "Check a price · camera or type".
+ * Connects to `parsePriceTag` (`src/lib/price-tag.ts`), `useExpenses`, `PurchaseItemRow.vue`, and `PriceWarning.vue`.
+ */
 import {
   computed,
   shallowRef,
@@ -213,6 +218,7 @@ import PurchaseItemRow from "@/components/products/PurchaseItemRow.vue";
 import LivePriceCamera from "@/components/products/LivePriceCamera.vue";
 import { t } from "@/lib/i18n";
 
+// --- Emits, Store & Local Scan State ---
 const emit = defineEmits<{ close: [] }>();
 const store = useExpenses();
 const drawerIsOpen = ref(true);
@@ -236,6 +242,7 @@ const preview = shallowRef("");
 const selectedFile = shallowRef<File | null>(null);
 const focus = ref({ left: 0, top: 0, right: 100, bottom: 100 });
 
+// --- Derived Product Match & Parsed Candidate ---
 const matched = computed(
   () =>
     store.products.find((p) => p.id === item.value.productId) ??
@@ -245,14 +252,14 @@ const matched = computed(
 const parsed = computed(() => {
   const price = Number(item.value.price);
   const size = Number(item.value.size);
-  if (
-    !item.value.price ||
-    !Number.isFinite(price) ||
-    price <= 0 ||
-    !Number.isFinite(size) ||
-    size <= 0
-  )
-    return null;
+  const hasValidNumbers =
+    Boolean(item.value.price) &&
+    Number.isFinite(price) &&
+    price > 0 &&
+    Number.isFinite(size) &&
+    size > 0;
+  if (!hasValidNumbers) return null;
+
   const candidate = {
     id: "comparison",
     title: item.value.title,
@@ -263,21 +270,26 @@ const parsed = computed(() => {
     size,
     unit: item.value.unit,
   };
+
   if (
     !validQuantity(candidate.quantity) ||
     !validQuantity(size) ||
     !Number.isFinite(candidate.discount) ||
     lineTotal(candidate) < 0
-  )
+  ) {
     return null;
+  }
+
   return candidate;
 });
 
+// --- Catalog Quick-Add ---
 async function addProduct() {
   live.value = false;
   try {
     const title = item.value.title.trim();
     if (!title || matched.value) return;
+
     const id = productId(title);
     await store.saveProduct({
       id,
@@ -294,13 +306,20 @@ async function addProduct() {
   }
 }
 
+// --- Photo Tap-to-Crop & OCR Parsing ---
 function targetPhoto(event: MouseEvent) {
   if (busy.value) return;
+
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const x =
-    event.detail === 0 ? 50 : ((event.clientX - rect.left) / rect.width) * 100;
-  const y =
-    event.detail === 0 ? 50 : ((event.clientY - rect.top) / rect.height) * 100;
+  // Keyboard-activated clicks report `detail === 0`; center the 50% × 20% crop box in that case.
+  const isKeyboardActivation = event.detail === 0;
+  const x = isKeyboardActivation
+    ? 50
+    : ((event.clientX - rect.left) / rect.width) * 100;
+  const y = isKeyboardActivation
+    ? 50
+    : ((event.clientY - rect.top) / rect.height) * 100;
+
   const left = Math.max(0, Math.min(50, x - 25));
   const top = Math.max(0, Math.min(80, y - 10));
   focus.value = { left, top, right: left + 50, bottom: top + 20 };
@@ -320,18 +339,21 @@ onUnmounted(() => {
   if (preview.value) URL.revokeObjectURL(preview.value);
 });
 
+// Feeds raw OCR text from either `LivePriceCamera` or `readReceipt` into `parsePriceTag`.
 function apply(text: string) {
   const result = parsePriceTag(text, store.products);
   recognized.value = text;
   prices.value = result.prices;
+  const singlePriceText =
+    result.prices.length === 1 ? (result.prices[0] / 100).toFixed(2) : "";
+
   item.value = {
     ...item.value,
     title: result.title,
     productId: result.productId,
     unit: result.unit,
     size: String(result.size),
-    price:
-      result.prices.length === 1 ? (result.prices[0] / 100).toFixed(2) : "",
+    price: singlePriceText,
     discount: "",
   };
 }
@@ -341,6 +363,7 @@ async function photo(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
+
   if (preview.value) URL.revokeObjectURL(preview.value);
   selectedFile.value = file;
   preview.value = URL.createObjectURL(file);
@@ -352,26 +375,28 @@ async function photo(event: Event) {
 async function readPhoto() {
   const file = selectedFile.value;
   if (!file) return;
+
   controller?.abort();
   controller = new AbortController();
   busy.value = true;
   failure.value = "";
   apply("");
+
   try {
     const { readReceipt } = await import("@/lib/ocr");
-    apply(
-      await readReceipt(
-        file,
-        controller.signal,
-        (value) => (status.value = value),
-        focus.value,
-        "label",
-      ),
+    const recognizedText = await readReceipt(
+      file,
+      controller.signal,
+      (value) => (status.value = value),
+      focus.value,
+      "label",
     );
+    apply(recognizedText);
   } catch (reason) {
-    if (!controller.signal.aborted)
+    if (!controller.signal.aborted) {
       failure.value =
         reason instanceof Error ? reason.message : "Could not read photo.";
+    }
   } finally {
     busy.value = false;
   }

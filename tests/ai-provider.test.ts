@@ -1,3 +1,8 @@
+/**
+ * Unit tests for `src/lib/ai-provider.ts` multi-provider configuration and HTTP routing.
+ * Verifies localStorage persistence under `AI_CONFIG_STORAGE_KEY`, markdown fence stripping,
+ * and request formatting for OpenAI, Gemini, and Claude endpoints.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -94,10 +99,12 @@ test("generateAiJson routes OpenAI, Gemini, and Claude requests with proper head
 
     // 2. Gemini
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      assert.match(
+      assert.equal(
         String(input),
-        /generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-2\.5-flash:generateContent\?key=AIzaTestKey/,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
       );
+      const headers = init?.headers as Record<string, string>;
+      assert.equal(headers["x-goog-api-key"], "AIzaTestKey");
       const body = JSON.parse(String(init?.body));
       assert.equal(body.generationConfig.responseMimeType, "application/json");
       return {

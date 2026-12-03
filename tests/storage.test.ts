@@ -1,3 +1,8 @@
+/**
+ * Unit tests for `src/lib/storage.ts` serialization, validation, and schema v1–v5 migrations.
+ * Guards empty-install defaults, rejection of corrupt/duplicate records, atomic write failure behavior,
+ * custom categories (v3), and upgrade from v4 personal payloads to v5 (`profile`, `accountsList`, `payDayOfWeek`).
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -100,6 +105,7 @@ test("custom categories parse cleanly and expenses with custom categories are ac
   );
 });
 
+// `parseBackup` (`src/lib/storage.ts`) upgrades v4 personal backups to v5 and defaults `payDayOfWeek` to 1 (Monday).
 test("v4 backups support accounts, salary, category limits, frequent payments, and savings records", () => {
   const fp = {
     id: "fp-1",

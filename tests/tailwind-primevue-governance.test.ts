@@ -1,3 +1,8 @@
+/**
+ * Source-text UI governance tests across `conductor/` docs and every `.vue` SFC in `src/`.
+ * Enforces `<template>`-before-`<script>` SFC block order, PrimeVue component adoption over raw
+ * `<button>`/`<select>`/`<textarea>`/`<dialog>`/`<input>` tags, and Tailwind utility compliance.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

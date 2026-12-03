@@ -397,7 +397,7 @@
           </Button>
         </p>
 
-        <div v-if="!store.syncConnected" class="shrink-0">
+        <div v-if="!store.syncConnected && !workspace.activeWorkspace" class="shrink-0">
           <Button
             asChild
             v-slot="slotProps"
@@ -418,8 +418,8 @@
           </Button>
         </div>
 
-        <Message v-if="store.error" severity="error" :closable="false">
-          {{ store.error }}
+        <Message v-if="store.error || workspace.error" severity="error" :closable="false">
+          {{ store.error || workspace.error }}
         </Message>
 
         <Message
@@ -520,6 +520,16 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Root application shell: orchestrates auth/workspace loading, onboarding & hard-block gates,
+ * adaptive background theming, responsive PrimeVue sidebar + mobile dock, global entry drawers,
+ * and mode/role route enforcement.
+ *
+ * Connected to:
+ * - Stores: `src/stores/expenses.ts`, `src/stores/auth.ts`, `src/stores/workspace.ts`, `src/stores/ui-preferences.ts`.
+ * - Mode/RBAC config: `src/lib/modes.ts` (`primaryNav`, `settingsNav`, `mobileDock`) and `src/lib/saas-types.ts`.
+ * - Global drawers/modals: `ExpenseForm`, `SaleForm`, `IncomeForm`, `DailyCloseDrawer`, `QuickPaymentDrawer`, `AuthModal`.
+ */
 import { provide, watch, watchEffect, computed, shallowRef, onMounted, onBeforeUnmount, type Component } from "vue";
 import { useRoute, useRouter, RouterLink } from "vue-router";
 import { useRegisterSW } from "virtual:pwa-register/vue";
@@ -607,18 +617,22 @@ import SidebarMenuButton from "primevue/sidebarmenubutton";
 import SidebarRail from "primevue/sidebarrail";
 import SidebarTrigger from "primevue/sidebartrigger";
 
+// --- Stores & Routing ---
 const store = useExpenses();
 const auth = useAuth();
 const workspace = useWorkspace();
 const uiPrefs = useUiPreferences();
 
+// --- Workspace Lifecycle & Impersonation ---
 const isAppLoading = computed(() => workspace.isResolvingWorkspace);
 
 async function exitImpersonationToAdmin() {
-  workspace.exitImpersonation();
+  await workspace.exitImpersonation();
   await router.push("/admin");
 }
 
+// Mirrors `src/stores/workspace.ts` lifecycle states and `functions/src/billing.ts`
+// so trial countdowns and overdue/read-only alerts surface consistently across routes.
 const businessLifecycleBanner = computed<{
   severity: "info" | "warn" | "error";
   message: string;
@@ -659,6 +673,7 @@ const router = useRouter();
 const toast = useToast();
 const { t } = useI18n();
 
+// --- Responsive Sidebar & Swipe Gestures ---
 // The mobile dock grows by the iOS home-indicator inset, so content padding and
 // floating toasts must include it or they end up hidden behind the dock.
 const MOBILE_DOCK_CONTENT_PADDING = "pb-[calc(env(safe-area-inset-bottom,0px)+6rem)]";
@@ -687,6 +702,7 @@ useSidebarSwipe({
   },
 });
 
+// --- Adaptive Surface Background & CSS Variables ---
 const GRAIN_SVG_DATA_URI =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23grain)' opacity='0.075'/%3E%3C/svg%3E";
 
@@ -742,9 +758,11 @@ watchEffect(() => {
   }
 });
 
+// --- Global Keyboard Shortcuts & Viewport Listeners ---
 const sidebarToggleLabel = computed(() => {
+  const actionLabel = open.value ? t("nav.collapseSidebar") : t("nav.expandSidebar");
   const shortcutHint = isMobile.value ? "" : " (⌘B / Ctrl+B)";
-  return (open.value ? t("nav.collapseSidebar") : t("nav.expandSidebar")) + shortcutHint;
+  return `${actionLabel}${shortcutHint}`;
 });
 let mql: MediaQueryList | null = null;
 let onMqlChange: ((event: MediaQueryListEvent) => void) | null = null;
@@ -762,11 +780,9 @@ function handleGlobalKeydown(event: KeyboardEvent) {
       (target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
         target.isContentEditable);
-    // Allow toggle even inside text fields when pressing Backslash or B with Cmd/Ctrl
+    // Avoid hijacking Ctrl+B inside editable inputs/textareas.
     if (isEditingText && isBKey && !event.metaKey) {
-      // In Windows/Linux inside text field, Ctrl+B might trigger bold in rich inputs,
-      // but only skip if contentEditable
-      if (target.isContentEditable) return;
+      return;
     }
     event.preventDefault();
     open.value = !open.value;
@@ -804,6 +820,7 @@ onBeforeUnmount(() => {
   }
 });
 
+// --- Navigation & Mode Routing ---
 const NAV_ICONS: Record<ModeNavItem["iconName"], Component> = {
   LayoutDashboard,
   Receipt,
@@ -829,7 +846,19 @@ const NAV_ICONS: Record<ModeNavItem["iconName"], Component> = {
 };
 
 function resolveNavItems(items: readonly ModeNavItem[]) {
-  return items.map((item) => ({
+  // Filter by role permissions when signed into a cloud workspace so staff/viewers
+  // do not see links that `router.beforeEach` (`src/main.ts`) immediately rejects.
+  const visibleItems = workspace.activeWorkspace
+    ? items.filter((item) =>
+        canAccessRouteForRole(
+          item.path,
+          workspace.activeRole,
+          workspace.isPlatformOwner,
+        ),
+      )
+    : items;
+
+  return visibleItems.map((item) => ({
     path: item.path,
     label: t(item.labelKey),
     icon: NAV_ICONS[item.iconName],
@@ -874,6 +903,9 @@ const pageHeading = computed(() => {
   return (route.meta.title as string) || t("nav.overview");
 });
 
+// --- Route Sync, Scroll Reset & PWA Update Toasts ---
+// Reactive counterpart to `router.beforeEach` (`src/main.ts`): handles async
+// workspace/mode/role changes after initial mount without needing a full reload.
 watch(
   () => [
     isAppLoading.value,
@@ -952,6 +984,7 @@ watch(
   { immediate: true },
 );
 
+// --- Month Selector Adapter ---
 const selectedMonth = computed<Date | null>({
   get() {
     if (!store.month) return null;

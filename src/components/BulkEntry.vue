@@ -64,7 +64,7 @@
             <AccordionHeader>{{ t("categories.title") }}</AccordionHeader>
             <AccordionContent>
               <p class="text-xs text-muted m-0 pt-1">
-                {{ categories.map((c) => categoryLabel(c)).join(", ") }}
+                {{ store.allCategories.map((c) => categoryLabel(c)).join(", ") }}
               </p>
             </AccordionContent>
           </AccordionPanel>
@@ -113,7 +113,10 @@
             type="button"
             severity="secondary"
             :disabled="busy"
-            @click="rows = []"
+            @click="
+              rows = [];
+              failure = '';
+            "
           >
             {{ t("common.edit") }}
           </Button>
@@ -136,6 +139,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Bottom drawer for pasting multi-line or spreadsheet-delimited expenses,
+ * previewing parsed drafts, and saving them as a single batch.
+ *
+ * Connected to:
+ * - Opened from `Dashboard.vue` / `Expenses.vue` when `store.bulkOpen` is active.
+ * - Parses raw lines with `parseBulk` (`src/lib/bulk.ts`) and commits via `store.savePurchases` (`src/stores/expenses.ts`).
+ */
 import { ref, shallowRef, computed } from "vue";
 import { X, ClipboardList } from "lucide-vue-next";
 import Accordion from "primevue/accordion";
@@ -148,7 +159,7 @@ import Select from "primevue/select";
 import Textarea from "primevue/textarea";
 import Checkbox from "primevue/checkbox";
 import Message from "primevue/message";
-import { categories, type Currency, type ExpenseDraft, type AccountId } from "@/lib/types";
+import { type Currency, type ExpenseDraft, type AccountId } from "@/lib/types";
 import { parseBulk } from "@/lib/bulk";
 import { money, today } from "@/lib/finance";
 import { useExpenses, friendlyError } from "@/stores/expenses";
@@ -159,13 +170,14 @@ const store = useExpenses();
 const drawerIsOpen = ref(true);
 const text = shallowRef("");
 const currency = shallowRef<Currency>("NZD");
-const accountId = shallowRef<AccountId>(
-  store.isBusinessMode
-    ? (store.activeAccountsList.find((acc) => acc.kind === "bank")?.id ??
-      store.activeAccountsList[0]?.id ??
-      "biz-bank")
-    : "global",
-);
+
+function resolveDefaultAccountId(): AccountId {
+  if (!store.isBusinessMode) return "global";
+  const bankAccount = store.activeAccountsList.find((acc) => acc.kind === "bank");
+  return (bankAccount?.id ?? store.activeAccountsList[0]?.id ?? "biz-bank") as AccountId;
+}
+
+const accountId = shallowRef<AccountId>(resolveDefaultAccountId());
 const rows = shallowRef<ExpenseDraft[]>([]);
 const failure = shallowRef("");
 const busy = shallowRef(false);
@@ -192,7 +204,7 @@ function preview() {
   failure.value = "";
   confirmed.value = false;
   try {
-    const parsed = parseBulk(text.value, currency.value);
+    const parsed = parseBulk(text.value, currency.value, store.allCategories);
     rows.value = parsed.map((item) => ({ ...item, accountId: accountId.value }));
   } catch (reason) {
     failure.value = friendlyError(reason);
@@ -200,6 +212,7 @@ function preview() {
 }
 
 async function submit() {
+  if (busy.value) return;
   busy.value = true;
   try {
     await store.savePurchases(rows.value);

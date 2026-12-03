@@ -1,3 +1,11 @@
+/**
+ * Starter templates for recurring personal bills, business fixed overhead, and business
+ * accounts, plus mode-aware account dropdown/label resolvers.
+ *
+ * Connected to:
+ * - Used by `SettingsFrequentView.vue`, `SettingsAccountsView.vue`, `ExpenseForm.vue`,
+ *   and `OnboardingView.vue` / `useOnboardingSetup.ts`.
+ */
 import type {
   AccountId,
   AccountKind,

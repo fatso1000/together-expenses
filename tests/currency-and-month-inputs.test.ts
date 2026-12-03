@@ -1,3 +1,8 @@
+/**
+ * Store and source-text tests for `src/stores/expenses.ts`, `src/stores/rates.ts`, and `src/App.vue`.
+ * Verifies reactive NZD/USD `currencyOptions` gating when FX rate is null and guards PrimeVue
+ * `DatePicker` (month view) and `Select` replacements for legacy native inputs in `App.vue`.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

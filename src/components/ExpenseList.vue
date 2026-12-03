@@ -29,7 +29,14 @@
             <strong class="text-sm font-semibold text-text break-words">
               {{ expense.merchant }}
             </strong>
+            <Tag
+              v-if="store.isBusinessMode"
+              :value="accountLabelFor(expense)"
+              severity="secondary"
+              class="text-[10px]! font-semibold!"
+            />
             <Button
+              v-else
               type="button"
               size="small"
               rounded
@@ -78,7 +85,7 @@
             {{ store.displayMoney(expense.amount) }}
           </strong>
 
-          <div class="flex items-center gap-0.5">
+          <div v-if="canWriteExpenses" class="flex items-center gap-0.5">
             <Button
               type="button"
               variant="text"
@@ -109,7 +116,7 @@
               <Pencil :size="15" />
             </Button>
             <Button
-              v-if="!compact"
+              v-if="!compact && canDeleteExpenses"
               type="button"
               variant="text"
               severity="danger"
@@ -153,33 +160,52 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Displays a list of recorded expenses with account tags, relative spend
+ * highlighting, repeat/edit actions, and inline delete confirmation.
+ *
+ * Connected to:
+ * - Rendered on `Dashboard.vue` and `Expenses.vue`.
+ * - Mutates and removes records through `useExpenses` (`src/stores/expenses.ts`).
+ */
 import { shallowRef, computed } from "vue";
 import { Pencil, Trash2, Receipt, Copy } from "lucide-vue-next";
 import Button from "primevue/button";
+import Tag from "primevue/tag";
 import CategoryIcon from "@/components/CategoryIcon.vue";
 import type { Expense } from "@/lib/types";
 import { useExpenses, friendlyError } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { useI18n } from "@/lib/i18n";
 
 defineProps<{ expenses: Expense[]; compact?: boolean }>();
 
 const store = useExpenses();
+const workspace = useWorkspace();
 const { locale, t, categoryLabel } = useI18n();
 const deleting = shallowRef("");
 const confirmingId = shallowRef("");
+const canWriteExpenses = computed(
+  () =>
+    !workspace.isWriteBlocked &&
+    (!workspace.activeWorkspace || workspace.can("write_expenses")),
+);
+const canDeleteExpenses = computed(
+  () =>
+    !workspace.isWriteBlocked &&
+    (!workspace.activeWorkspace || workspace.can("delete_records")),
+);
 const average = computed(() =>
   store.monthExpenses.length
     ? store.monthTotal / store.monthExpenses.length
     : 0,
 );
 
-function level(expense: Expense) {
+function level(expense: Expense): "high" | "low" | "normal" {
   if (!average.value) return "normal";
-  return expense.amount > average.value * 1.5
-    ? "high"
-    : expense.amount < average.value * 0.5
-      ? "low"
-      : "normal";
+  if (expense.amount > average.value * 1.5) return "high";
+  if (expense.amount < average.value * 0.5) return "low";
+  return "normal";
 }
 
 async function remove(expense: Expense) {
@@ -192,6 +218,15 @@ async function remove(expense: Expense) {
   } finally {
     deleting.value = "";
   }
+}
+
+function accountLabelFor(expense: Expense): string {
+  // Resolve business account name from `store.accountsList` (configured in `BusinessSettingsPanel.vue`).
+  const matchedAccount = store.accountsList.find(
+    (account) => account.id === expense.accountId,
+  );
+  if (matchedAccount) return matchedAccount.name;
+  return store.activeAccountsList[0]?.name ?? t("business.accounts.businessBank");
 }
 
 function dateLabel(date: string) {

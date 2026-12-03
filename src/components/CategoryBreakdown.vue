@@ -36,6 +36,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Category spending breakdown list with proportional progress bars and
+ * category-tinted surfaces.
+ *
+ * Connected to:
+ * - Rendered on `Dashboard.vue` and `Reports.vue`.
+ * - Aggregates totals via `categoryTotals` (`src/lib/finance.ts`) and styles via `src/lib/category-style.ts`.
+ */
 import { useExpenses } from "@/stores/expenses";
 import { computed } from "vue";
 import ProgressBar from "primevue/progressbar";

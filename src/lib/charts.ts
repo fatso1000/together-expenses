@@ -1,3 +1,10 @@
+/**
+ * Shared Chart.js registration, dark-emerald color palette, and tooltip formatters.
+ *
+ * Connected to:
+ * - Used by chart components/views (`ReportsView.vue`, `BusinessReportsView.vue`,
+ *   `DashboardView.vue`) to keep chart styling and currency tooltips consistent.
+ */
 import {
   Chart as ChartJS,
   Title,
@@ -88,6 +95,9 @@ export function baseTooltipOptions<TType extends ChartType = "bar">(
           } else if (typeof fallback === "number") {
             raw = fallback;
           }
+        }
+        if (!Number.isFinite(raw)) {
+          raw = 0;
         }
         const cents = valueUnit === "dollars" ? Math.round(raw * 100) : Math.round(raw);
         return `${label}${formatCents(cents)}`;

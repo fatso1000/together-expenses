@@ -1,3 +1,8 @@
+/**
+ * Source-text and PrimeUI Theme compilation tests for `src/theme/preset.ts` and `src/main.ts`.
+ * Guards the custom PrimeVue `DrawerPreset` border overrides (`border-bottom`/`left`/`right: none`,
+ * `.p-drawer-header` token border) and verifies `@primeuix/themes` compiles the expected CSS rules.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -122,6 +122,10 @@
               </div>
             </div>
 
+            <Message v-if="workspace.error" severity="error" :closable="false">
+              {{ workspace.error }}
+            </Message>
+
             <Message v-if="statusNotice" severity="info" :closable="false">
               {{ statusNotice }}
             </Message>
@@ -139,23 +143,19 @@
                 <span>{{ t("billing.payOnlineStripe") }}</span>
               </Button>
 
-              <a
+              <Button
                 v-if="whatsappUrl"
+                as="a"
                 :href="whatsappUrl"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="no-underline"
+                severity="secondary"
+                variant="outlined"
+                class="min-h-11 inline-flex items-center gap-2 no-underline"
               >
-                <Button
-                  type="button"
-                  severity="secondary"
-                  variant="outlined"
-                  class="min-h-11 inline-flex items-center gap-2"
-                >
-                  <MessageCircle :size="16" />
-                  <span>{{ t("billing.sendPaymentWhatsapp") }}</span>
-                </Button>
-              </a>
+                <MessageCircle :size="16" />
+                <span>{{ t("billing.sendPaymentWhatsapp") }}</span>
+              </Button>
 
               <Button
                 type="button"
@@ -229,6 +229,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Full-screen paywall and lifecycle gate shown when the active workspace is
+ * hard-blocked (pending payment, suspended, or archived).
+ *
+ * Connected to:
+ * - Rendered by `App.vue` instead of the main shell when `isWorkspaceHardBlocked` holds.
+ * - Starts Stripe Checkout via `useWorkspace().startStripeCheckout`, checks activation status,
+ *   exports JSON backup from `useExpenses().data`, and opens `SupportContactDrawer.vue`.
+ */
 import { computed, shallowRef } from "vue";
 import {
   Check,
@@ -273,7 +282,7 @@ const status = computed(() => activeWs.value?.lifecycleStatus ?? "pending_paymen
 
 const planName = computed(() => activeWs.value?.billing.planName || "Small Shop");
 const monthlyTotalCents = computed(() => {
-  const base = activeWs.value?.billing.monthlyBaseCents ?? 2900;
+  const base = activeWs.value?.billing.monthlyBaseCents ?? 3300;
   const ai = activeWs.value?.managedAi?.enabled
     ? activeWs.value.managedAi.extraMonthlyFeeCents
     : 0;

@@ -1,3 +1,8 @@
+/**
+ * Source-text layout contract tests for `.page-heading` in `src/App.vue` and `src/styles.css`.
+ * Guards sticky top-0 positioning, backdrop blur, bottom border, and zero top margin across
+ * base styles and responsive media queries.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

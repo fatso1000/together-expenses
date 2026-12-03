@@ -249,6 +249,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal dual-account overview (Global everyday capital vs. NZ Savings)
+ * with baseline tracking and an inline savings-deposit history drawer.
+ *
+ * Connected to:
+ * - Rendered on `Dashboard.vue` and `Settings.vue` / `AccountsSettings.vue`.
+ * - Reads balances and opens `IncomeForm.vue` via `useExpenses` (`src/stores/expenses.ts`).
+ * - Shares `IncomeLogList.vue` and `LEGACY_DEPOSIT_ACCOUNT_ID` (`src/lib/finance-personal.ts`).
+ */
 import { computed, shallowRef } from "vue";
 import { RouterLink } from "vue-router";
 import {

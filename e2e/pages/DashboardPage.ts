@@ -1,3 +1,8 @@
+/**
+ * Page object for the Overview dashboard (`/` → `src/views/Dashboard.vue`): quick-entry
+ * triggers, weekly spending limit card & budget drawer, accounts/savings deposit drawer,
+ * and frequent payments logging/skipping.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class DashboardPage {

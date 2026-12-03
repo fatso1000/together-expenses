@@ -1,3 +1,10 @@
+/**
+ * Store communications, support tickets, admin store assignments, and scheduled
+ * NZT billing/digest automation.
+ * Triggered by client callables in `src/stores/workspace.ts` and Cloud Scheduler
+ * NZT crons (`0 8 * * *` and `0 20 * * *`). Reads/writes `workspaces`, `users`,
+ * `platform/config`, `platform/supportTickets`, and sends email via Resend.
+ */
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
@@ -13,6 +20,11 @@ function assertPlatformOwner(auth?: { token: Record<string, unknown> }): void {
   }
 }
 
+/**
+ * Trigger: Client callable (`src/stores/workspace.ts`).
+ * Auth: Platform Owner for any template, or `store_owner`/`store_admin` of `workspaceId` for `team_invite` only.
+ * Collections: Reads `workspaces/{workspaceId}/members/{uid}`; logs delivery to `platform/emailLogs/entries` via Resend.
+ */
 export const sendStoreEmail = onCall(
   {
     region: "australia-southeast1",
@@ -30,12 +42,16 @@ export const sendStoreEmail = onCall(
       data?: Record<string, unknown>;
     };
 
+    if (!Array.isArray(to) || to.length === 0 || to.length > 20 || typeof subject !== "string" || !subject.trim()) {
+      throw new HttpsError("invalid-argument", "Valid recipient list (1-20) and subject are required.");
+    }
+
     const isOwner =
       request.auth.token.platformOwner === true ||
       request.auth.token.platformRole === "platform_owner";
 
     if (!isOwner) {
-      // Non-owners may only dispatch team_invite emails for a store they administer
+      // Non-owners may only dispatch team_invite emails for a store they actively administer.
       if (template !== "team_invite" || !workspaceId) {
         throw new HttpsError("permission-denied", "Only Platform Owner can send this email template.");
       }
@@ -45,9 +61,14 @@ export const sendStoreEmail = onCall(
         .collection("members")
         .doc(request.auth.uid)
         .get();
-      const role = memberSnap.data()?.role;
-      if (!memberSnap.exists || !["store_owner", "store_admin"].includes(String(role))) {
-        throw new HttpsError("permission-denied", "Store Admin or Owner role required.");
+      const memberData = memberSnap.data();
+      const role = String(memberData?.role ?? "");
+      if (
+        !memberSnap.exists ||
+        memberData?.status !== "active" ||
+        !["store_owner", "store_admin"].includes(role)
+      ) {
+        throw new HttpsError("permission-denied", "Active Store Admin or Owner role required.");
       }
     }
 
@@ -62,26 +83,51 @@ export const sendStoreEmail = onCall(
   },
 );
 
+/**
+ * Trigger: Client callable (`src/stores/workspace.ts` -> `SupportContactDrawer.vue`).
+ * Auth: Signed-in Firebase user (prevents anonymous Firestore & Resend quota abuse).
+ * Collections: Reads `platform/config`; writes `platform/supportTickets/entries/{id}` and logs email via Resend.
+ */
 export const submitSupportTicket = onCall(
   {
     region: "australia-southeast1",
     secrets: [RESEND_API_KEY],
   },
   async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in to submit a support ticket.");
+    }
+
     const db = getFirestore();
     const { workspaceId, workspaceName, userEmail, subject, category, message } =
       request.data as {
         workspaceId?: string;
         workspaceName?: string;
-        userEmail: string;
+        userEmail?: string;
         subject: string;
         category: string;
         message: string;
       };
 
-    if (!subject?.trim() || !message?.trim()) {
+    const trimmedSubject = typeof subject === "string" ? subject.trim() : "";
+    const trimmedMessage = typeof message === "string" ? message.trim() : "";
+    if (!trimmedSubject || !trimmedMessage) {
       throw new HttpsError("invalid-argument", "Subject and message are required.");
     }
+    if (trimmedSubject.length > 200 || trimmedMessage.length > 4000) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Subject must be under 200 characters and message under 4000 characters.",
+      );
+    }
+
+    const allowedCategories = new Set(["billing", "technical", "account", "feature", "other"]);
+    const safeCategory = allowedCategories.has(category) ? category : "other";
+
+    // Prefer the verified Firebase Auth token email over arbitrary client input.
+    const authEmail = typeof request.auth.token.email === "string" ? request.auth.token.email.trim() : "";
+    const fallbackContactEmail = typeof userEmail === "string" ? userEmail.trim() : "";
+    const resolvedEmail = authEmail || fallbackContactEmail || "unknown@user";
 
     const now = Date.now();
     const id = crypto.randomUUID();
@@ -89,11 +135,11 @@ export const submitSupportTicket = onCall(
       id,
       workspaceId: workspaceId ?? null,
       workspaceName: workspaceName ?? null,
-      userUid: request.auth?.uid ?? "guest",
-      userEmail: (userEmail || request.auth?.token.email || "guest@local").trim(),
-      subject: subject.trim(),
-      category: category || "other",
-      message: message.trim(),
+      userUid: request.auth.uid,
+      userEmail: resolvedEmail,
+      subject: trimmedSubject,
+      category: safeCategory,
+      message: trimmedMessage,
       status: "open",
       createdAt: now,
       updatedAt: now,
@@ -114,13 +160,18 @@ export const submitSupportTicket = onCall(
       data: {
         message: `From: ${ticket.userEmail} | Store: ${workspaceName ?? "N/A"} (${workspaceId ?? "N/A"})\n\n${ticket.message}`,
       },
-      sentByUid: request.auth?.uid,
+      sentByUid: request.auth.uid,
     });
 
     return { ok: true, id };
   },
 );
 
+/**
+ * Trigger: Client callable (`src/stores/workspace.ts` -> `StoreControlDrawer.vue`).
+ * Auth: Platform Owner (`assertPlatformOwner`).
+ * Collections: Reads `workspaces/{workspaceId}` & Firebase Auth; writes `members/{uid}` + `users/{uid}` or `invites/{id}` + Resend.
+ */
 export const adminAssignUserToStore = onCall(
   {
     region: "australia-southeast1",
@@ -134,8 +185,9 @@ export const adminAssignUserToStore = onCall(
       role: string;
     };
 
-    if (!workspaceId || !email?.trim() || !role) {
-      throw new HttpsError("invalid-argument", "workspaceId, email, and role are required.");
+    const ALLOWED_ROLES = new Set(["store_owner", "store_admin", "manager", "staff", "viewer"]);
+    if (!workspaceId || !email?.trim() || !ALLOWED_ROLES.has(role)) {
+      throw new HttpsError("invalid-argument", "workspaceId, email, and a valid role are required.");
     }
 
     const db = getFirestore();
@@ -148,8 +200,19 @@ export const adminAssignUserToStore = onCall(
     const ws = wsSnap.data() as Record<string, unknown>;
     const now = Date.now();
 
+    // Only catch Auth lookup misses (`auth/user-not-found`) so Firestore commit failures
+    // never silently fall through and create a duplicate pending invite.
+    let fbUser: Awaited<ReturnType<ReturnType<typeof getAuth>["getUserByEmail"]>> | null = null;
     try {
-      const fbUser = await getAuth().getUserByEmail(normalizedEmail);
+      fbUser = await getAuth().getUserByEmail(normalizedEmail);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== "auth/user-not-found") {
+        throw err;
+      }
+    }
+
+    if (fbUser) {
       const batch = db.batch();
       batch.set(wsRef.collection("members").doc(fbUser.uid), {
         uid: fbUser.uid,
@@ -179,36 +242,36 @@ export const adminAssignUserToStore = onCall(
       );
       await batch.commit();
       return { assigned: true, uid: fbUser.uid };
-    } catch {
-      // User has not registered yet: create pending invite & send invite email
-      const inviteId = crypto.randomUUID();
-      await wsRef.collection("invites").doc(inviteId).set({
-        id: inviteId,
-        workspaceId,
-        workspaceName: String(ws.name ?? "Store"),
-        email: normalizedEmail,
-        role,
-        status: "pending",
-        invitedByUid: request.auth?.uid ?? "platform_owner",
-        invitedByEmail: String(request.auth?.token.email ?? "owner"),
-        createdAt: now,
-        expiresAt: now + 7 * 24 * 60 * 60 * 1000,
-      });
-      await dispatchResendEmail({
-        workspaceId,
-        workspaceName: String(ws.name ?? "Store"),
-        to: [normalizedEmail],
-        subject: `You've been assigned to ${String(ws.name ?? "Store")}`,
-        template: "team_invite",
-        data: {
-          workspaceName: String(ws.name ?? "Store"),
-          role,
-          invitedBy: "Platform Administrator",
-        },
-        sentByUid: request.auth?.uid,
-      });
-      return { assigned: false, invited: true, inviteId };
     }
+
+    // User has not registered yet: create pending invite & send invite email
+    const inviteId = crypto.randomUUID();
+    await wsRef.collection("invites").doc(inviteId).set({
+      id: inviteId,
+      workspaceId,
+      workspaceName: String(ws.name ?? "Store"),
+      email: normalizedEmail,
+      role,
+      status: "pending",
+      invitedByUid: request.auth?.uid ?? "platform_owner",
+      invitedByEmail: String(request.auth?.token.email ?? "owner"),
+      createdAt: now,
+      expiresAt: now + 7 * 24 * 60 * 60 * 1000,
+    });
+    await dispatchResendEmail({
+      workspaceId,
+      workspaceName: String(ws.name ?? "Store"),
+      to: [normalizedEmail],
+      subject: `You've been assigned to ${String(ws.name ?? "Store")}`,
+      template: "team_invite",
+      data: {
+        workspaceName: String(ws.name ?? "Store"),
+        role,
+        invitedBy: "Platform Administrator",
+      },
+      sentByUid: request.auth?.uid,
+    });
+    return { assigned: false, invited: true, inviteId };
   },
 );
 
@@ -226,12 +289,11 @@ function nzTodayDateString(nowMs = Date.now()): string {
 }
 
 /**
- * Daily billing, 30-day trial expiry & grace-period automation (08:00 NZST).
- * - Sends 30-day trial reminders at 7 days, 3 days, and 1 day remaining
- * - Transitions expired trials without active Stripe subscription into `read_only` (7-day grace)
- * - Escalates unpaid `read_only` workspaces past grace period into `suspended` hard-block
- * - Generates monthly invoices for manual-billing workspaces whose nextInvoiceDate <= today
- * - Marks open invoices past dueDate as overdue & increments workspace overdueDays
+ * Trigger: Daily 08:00 `Pacific/Auckland` Cloud Scheduler cron.
+ * Auth: Internal Admin SDK scheduler (no client caller).
+ * Collections: Reads `platform/config`, `workspaces`, `workspaces/{id}/invoices`; updates workspaces/invoices and sends Resend alerts.
+ * - Sends 30-day trial reminders at 7, 3, and 1 day remaining; moves expired unpaid trials to `read_only` (7-day grace).
+ * - Escalates unpaid `read_only` workspaces past grace period to `suspended` and issues monthly manual invoices.
  */
 export const dailyBillingAutomation = onSchedule(
   {
@@ -255,6 +317,7 @@ export const dailyBillingAutomation = onSchedule(
       .get();
 
     for (const wsDoc of wsSnap.docs) {
+      try {
       const ws = wsDoc.data() as Record<string, unknown>;
       const status = String(ws.lifecycleStatus ?? "active");
       if (
@@ -331,21 +394,31 @@ export const dailyBillingAutomation = onSchedule(
         continue;
       }
 
-      // 1. Issue due monthly invoice (only for manual-billing workspaces; Stripe issues its own)
+      // 1. Issue due recurring invoice (only for manual-billing workspaces; Stripe issues its own)
       if (
         billingProvider !== "stripe" &&
         nextInvoiceDate &&
         nextInvoiceDate <= todayStr
       ) {
-        const baseCents = Number(billing.monthlyBaseCents ?? 3300);
-        const aiCents = managedAi.enabled ? Number(managedAi.extraMonthlyFeeCents ?? 0) : 0;
+        const isAnnual = billing.billingInterval === "year";
+        const monthlyBaseCents = Number(billing.monthlyBaseCents ?? 3300);
+        const baseCents = isAnnual
+          ? Number(billing.annualBaseCents ?? monthlyBaseCents * 10)
+          : monthlyBaseCents;
+        const monthlyAiCents = managedAi.enabled ? Number(managedAi.extraMonthlyFeeCents ?? 0) : 0;
+        const aiCents = isAnnual ? monthlyAiCents * 10 : monthlyAiCents;
         const totalCents = baseCents + aiCents;
         const gstCents = Math.round((totalCents * 15) / 115);
         const subtotalCents = totalCents - gstCents;
         const dueDate = nzTodayDateString(now + 7 * 24 * 60 * 60 * 1000);
-        const nextMonth = new Date(now);
-        nextMonth.setMonth(nextMonth.getMonth() + 1);
-        const nextCycleDate = nzTodayDateString(nextMonth.getTime());
+        // Compute next cycle date using `billingCycleDay` (capped at 28) so days 29-31 never overflow a month.
+        const [todayYear, todayMonth] = todayStr.split("-").map(Number);
+        const cycleDay = Math.min(28, Math.max(1, Number(billing.billingCycleDay ?? 1)));
+        const monthsToAdvance = isAnnual ? 12 : 1;
+        const nextCycleMonthDate = new Date(
+          Date.UTC(todayYear, todayMonth - 1 + monthsToAdvance, cycleDay),
+        );
+        const nextCycleDate = `${nextCycleMonthDate.getUTCFullYear()}-${String(nextCycleMonthDate.getUTCMonth() + 1).padStart(2, "0")}-${String(nextCycleMonthDate.getUTCDate()).padStart(2, "0")}`;
 
         const invoice = {
           id: crypto.randomUUID(),
@@ -358,7 +431,7 @@ export const dailyBillingAutomation = onSchedule(
           currency: String(billing.currency || "NZD"),
           lineItems: [
             {
-              description: `${String(billing.planName || "Small Shop")} Monthly Subscription (${currentPeriod})`,
+              description: `${String(billing.planName || "Small Shop")} ${isAnnual ? "Annual" : "Monthly"} Subscription (${currentPeriod})`,
               quantity: 1,
               unitPriceCents: baseCents,
               totalCents: baseCents,
@@ -401,7 +474,13 @@ export const dailyBillingAutomation = onSchedule(
         }
       }
 
-      // 2. Check open/overdue invoices & grace period escalation (past_due -> read_only -> suspended)
+      // 2. Check open/overdue MANUAL invoices & grace period escalation (past_due -> read_only -> suspended).
+      // Skip Stripe-billed workspaces here: Stripe webhooks (`functions/src/stripe.ts`) manage Stripe
+      // payment failures so paying Stripe stores are never accidentally re-suspended by stale manual invoices.
+      if (billingProvider === "stripe") {
+        continue;
+      }
+
       const openSnap = await wsDoc.ref
         .collection("invoices")
         .where("status", "in", ["open", "overdue"])
@@ -410,7 +489,8 @@ export const dailyBillingAutomation = onSchedule(
       let maxOverdueDays = Number(billing.overdueDays ?? 0);
       let foundOverdueInvoice = false;
       for (const invDoc of openSnap.docs) {
-        const inv = invDoc.data() as { dueDate?: string; status?: string };
+        const inv = invDoc.data() as { dueDate?: string; status?: string; source?: string };
+        if (inv.source === "stripe") continue;
         if (inv.dueDate && inv.dueDate < todayStr) {
           foundOverdueInvoice = true;
           const days = Math.max(
@@ -476,13 +556,17 @@ export const dailyBillingAutomation = onSchedule(
           });
         }
       }
+      } catch {
+        // Isolate per-workspace billing errors so one malformed store never stalls the remaining cron batch.
+      }
     }
   },
 );
 
 /**
- * Daily 20:00 NZST Owner Summary & Low-Stock Digest email for active business stores
- * that have opted into `notificationPrefs.lowStockDigest`.
+ * Trigger: Daily 20:00 `Pacific/Auckland` Cloud Scheduler cron.
+ * Auth: Internal Admin SDK scheduler (no client caller).
+ * Collections: Reads `workspaces`, `sales`, `expenses`, `products`; writes `platform/emailLogs/entries` via Resend digest.
  */
 export const dailyLowStockAndOwnerDigest = onSchedule(
   {
@@ -501,55 +585,64 @@ export const dailyLowStockAndOwnerDigest = onSchedule(
       .get();
 
     for (const wsDoc of wsSnap.docs) {
-      const ws = wsDoc.data() as Record<string, unknown>;
-      const prefs = (ws.notificationPrefs ?? {}) as Record<string, unknown>;
-      const features = (ws.featureFlags ?? {}) as Record<string, unknown>;
-      if (prefs.lowStockDigest === false && !features.dailyOwnerDigest) continue;
+      try {
+        const ws = wsDoc.data() as Record<string, unknown>;
+        const prefs = (ws.notificationPrefs ?? {}) as Record<string, unknown>;
+        const features = (ws.featureFlags ?? {}) as Record<string, unknown>;
+        if (prefs.lowStockDigest === false && !features.dailyOwnerDigest) continue;
 
-      const recipients = [
-        String(ws.ownerEmail || ""),
-        ...(Array.isArray(prefs.alertEmails) ? prefs.alertEmails.map(String) : []),
-      ].filter(Boolean);
-      if (!recipients.length) continue;
+        const recipients = [
+          String(ws.ownerEmail || ""),
+          ...(Array.isArray(prefs.alertEmails) ? prefs.alertEmails.map(String) : []),
+        ].filter(Boolean);
+        if (!recipients.length) continue;
 
-      const [salesSnap, expensesSnap, productsSnap] = await Promise.all([
-        wsDoc.ref.collection("sales").where("date", "==", todayStr).get(),
-        wsDoc.ref.collection("expenses").where("date", "==", todayStr).get(),
-        wsDoc.ref.collection("products").where("trackStock", "==", true).get(),
-      ]);
+        const [salesSnap, expensesSnap, productsSnap] = await Promise.all([
+          wsDoc.ref.collection("sales").where("date", "==", todayStr).get(),
+          wsDoc.ref.collection("expenses").where("date", "==", todayStr).get(),
+          wsDoc.ref.collection("products").where("trackStock", "==", true).get(),
+        ]);
 
-      const todaySalesCents = salesSnap.docs.reduce(
-        (sum, d) => sum + Number(d.data().amount ?? 0),
-        0,
-      );
-      const todayExpensesCents = expensesSnap.docs.reduce(
-        (sum, d) => sum + Number(d.data().amount ?? 0),
-        0,
-      );
-      const lowStockItems = productsSnap.docs
-        .map((d) => d.data() as { title?: string; stockQuantity?: number; reorderLevel?: number; unit?: string })
-        .filter((p) => Number(p.stockQuantity ?? 0) <= Number(p.reorderLevel ?? 0))
-        .slice(0, 15)
-        .map((p) => `${p.title || "Item"} — ${p.stockQuantity ?? 0} ${p.unit || "each"} left (reorder at ${p.reorderLevel ?? 0})`);
+        // Exclude voided and refunded sales so daily owner summaries match P&L totals.
+        const activeSalesDocs = salesSnap.docs.filter((d) => {
+          const saleStatus = String(d.data().status ?? "completed");
+          return saleStatus !== "void" && saleStatus !== "refunded";
+        });
+        const todaySalesCents = activeSalesDocs.reduce(
+          (sum, d) => sum + Number(d.data().amount ?? 0),
+          0,
+        );
+        const todayExpensesCents = expensesSnap.docs.reduce(
+          (sum, d) => sum + Number(d.data().amount ?? 0),
+          0,
+        );
+        const lowStockItems = productsSnap.docs
+          .map((d) => d.data() as { title?: string; stockQuantity?: number; reorderLevel?: number; unit?: string })
+          .filter((p) => Number(p.stockQuantity ?? 0) <= Number(p.reorderLevel ?? 0))
+          .slice(0, 15)
+          .map((p) => `${p.title || "Item"} — ${p.stockQuantity ?? 0} ${p.unit || "each"} left (reorder at ${p.reorderLevel ?? 0})`);
 
-      // Only send if there was sales/expense activity or low stock alerts
-      if (!salesSnap.size && !expensesSnap.size && !lowStockItems.length) continue;
+        // Only send if there was sales/expense activity or low stock alerts
+        if (!activeSalesDocs.length && !expensesSnap.size && !lowStockItems.length) continue;
 
-      await dispatchResendEmail({
-        workspaceId: wsDoc.id,
-        workspaceName: String(ws.name ?? "Store"),
-        to: [...new Set(recipients)],
-        subject: `Daily Summary (${todayStr}) — ${String(ws.name ?? "Store")}`,
-        template: "daily_digest",
-        data: {
+        await dispatchResendEmail({
+          workspaceId: wsDoc.id,
           workspaceName: String(ws.name ?? "Store"),
-          date: todayStr,
-          todaySalesCents,
-          todayExpensesCents,
-          saleCount: salesSnap.size,
-          lowStockItems,
-        },
-      });
+          to: [...new Set(recipients)],
+          subject: `Daily Summary (${todayStr}) — ${String(ws.name ?? "Store")}`,
+          template: "daily_digest",
+          data: {
+            workspaceName: String(ws.name ?? "Store"),
+            date: todayStr,
+            todaySalesCents,
+            todayExpensesCents,
+            saleCount: activeSalesDocs.length,
+            lowStockItems,
+          },
+        });
+      } catch {
+        // Isolate per-workspace digest errors so remaining stores still receive their evening summary.
+      }
     }
   },
 );

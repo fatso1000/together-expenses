@@ -1,3 +1,13 @@
+/**
+ * Legacy end-to-end encrypted (E2EE) Firestore sync engine for device-link mode.
+ * Encrypts each `AppData` record client-side with AES-GCM before writing to
+ * `privateDatabases/{collectionId}/records` and enforces optimistic revision checks.
+ *
+ * Connected to:
+ * - Instantiated by `src/stores/expenses.ts` when a sync key is connected (`src/lib/sync-link.ts`).
+ * - Uses `encrypt`/`decrypt`/`databaseId` from `src/lib/encryption.ts`, `parseBackup` from
+ *   `src/lib/storage.ts`, and `getSharedFirestore` from `src/lib/firebase-client.ts`.
+ */
 import {
   collection,
   doc,
@@ -35,6 +45,7 @@ type RecordValue = {
 };
 type CloudRecord = { revision: string; payload: string };
 
+// Firestore caps transactions and write batches at 500 operations; keep safety headroom.
 const MAX_TRANSACTION_MUTATIONS = 400;
 const BATCH_CHUNK_SIZE = 350;
 
@@ -196,6 +207,10 @@ export class CloudDatabase {
           payload: await encrypt(this.secret, next.get(id), id),
         });
       }
+    }
+
+    if (!this.ready) {
+      throw new Error("Database disconnected before save could commit.");
     }
 
     this.status("Saving…");

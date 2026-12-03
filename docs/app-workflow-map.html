@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Together Expenses — Visual App Workflow &amp; Architecture Map</title>
+  <style>
+    /* Obsidian dark palette matching the app's native theme (#0b1412 / #101c18 / #38e2ab) */
+    :root {
+      --bg: #0b1412;
+      --surface: #101c18;
+      --surface-elevated: #152620;
+      --border: #213830;
+      --border-strong: #2e5246;
+      --text: #e9f5f0;
+      --muted: #93b0a6;
+      --accent: #38e2ab;
+      --accent-soft: rgba(56, 226, 171, 0.14);
+      --blue: #58b4ff;
+      --blue-soft: rgba(88, 180, 255, 0.14);
+      --amber: #f6b94c;
+      --amber-soft: rgba(246, 185, 76, 0.14);
+      --rose: #ff6b7a;
+      --rose-soft: rgba(255, 107, 122, 0.14);
+      --violet: #b692ff;
+      --violet-soft: rgba(182, 146, 255, 0.14);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(1200px 600px at 15% -10%, rgba(56, 226, 171, 0.08), transparent 60%),
+        radial-gradient(900px 500px at 90% 10%, rgba(88, 180, 255, 0.06), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.55;
+      padding-bottom: 64px;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: #c5f7e6;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Sticky navigation bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 20, 18, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+      background: var(--surface);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 40px 0 28px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 226, 171, 0.3);
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(28px, 4vw, 40px);
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+
+    .hero p {
+      margin: 0;
+      max-width: 760px;
+      color: var(--muted);
+      font-size: 16px;
+    }
+
+    /* Section wrapper */
+    section {
+      margin-top: 34px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .section-header h2 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .step-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .section-hint {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Grid layouts */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 18px;
+    }
+
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .card ul {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--text);
+      font-size: 14px;
+    }
+
+    .card li {
+      margin-bottom: 5px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+
+    .pill-emerald { background: var(--accent-soft); color: var(--accent); }
+    .pill-blue { background: var(--blue-soft); color: var(--blue); }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); }
+    .pill-rose { background: var(--rose-soft); color: var(--rose); }
+    .pill-violet { background: var(--violet-soft); color: var(--violet); }
+
+    /* Interactive Journey Flowchart */
+    .flow-track {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .flow-node {
+      flex: 1 1 170px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      font-family: inherit;
+      transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .flow-node:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
+    }
+
+    .flow-node.active {
+      border-color: var(--accent);
+      background: rgba(56, 226, 171, 0.1);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+
+    .flow-node-step {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }
+
+    .flow-node-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .flow-node-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .detail-box {
+      margin-top: 16px;
+      padding: 16px 18px;
+      border-radius: var(--radius-sm);
+      background: rgba(11, 20, 18, 0.7);
+      border: 1px solid var(--border-strong);
+    }
+
+    .detail-box h4 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+
+    .detail-box p {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .detail-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    /* SVG Diagram Container */
+    .diagram-frame {
+      background: rgba(11, 20, 18, 0.65);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+      overflow-x: auto;
+    }
+
+    .diagram-frame svg {
+      width: 100%;
+      min-width: 780px;
+      height: auto;
+      display: block;
+    }
+
+    /* Interactive Tabs & Filter Buttons */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .filter-btn {
+      background: var(--surface-elevated);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+
+    .filter-btn:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    .filter-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    /* Route & Role Table */
+    .route-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 12px;
+    }
+
+    .route-card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      transition: opacity 0.15s ease, border-color 0.15s ease;
+    }
+
+    .route-card.dimmed {
+      opacity: 0.28;
+    }
+
+    .route-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .route-card h4 {
+      margin: 0 0 4px;
+      font-size: 14px;
+    }
+
+    .route-card p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* Pipeline Steps */
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+    }
+
+    .pipe-step {
+      background: rgba(11, 20, 18, 0.65);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      position: relative;
+    }
+
+    .pipe-step strong {
+      display: block;
+      font-size: 13.5px;
+      margin-bottom: 4px;
+    }
+
+    .pipe-step span {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* State Machine */
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+    }
+
+    .state-pill-card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      font-family: inherit;
+      transition: border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .state-pill-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+    }
+
+    .state-pill-card.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+
+    .state-name {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      margin: 6px 0 4px;
+    }
+
+    .state-summary {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .footer-note {
+      margin-top: 28px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Together Expenses · Visual Workflow Map</span>
+      </div>
+      <nav class="nav-links" aria-label="Document sections">
+        <a href="#purpose">Purpose &amp; Modes</a>
+        <a href="#journey">User Journey</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#screens">Screens &amp; Roles</a>
+        <a href="#loops">Daily Workflows</a>
+        <a href="#billing">Billing States</a>
+        <a href="#dataflow">Data Flow</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <div class="eyebrow">Human-Friendly Visual Guide · New Zealand PWA &amp; SaaS</div>
+      <h1>How Together Expenses Works</h1>
+      <p>
+        One Vue 3 + Firebase codebase that powers two cleanly separated experiences:
+        <strong>Personal Money &amp; Goals</strong> for households and
+        <strong>Local NZ Business Operations</strong> for cafés, shops, salons, and multi-site stores.
+        Click any step, role, or billing state below to see the exact files and rules behind it.
+      </p>
+    </div>
+
+    <!-- 1. PURPOSE & TWO MODES -->
+    <section id="purpose">
+      <div class="section-header">
+        <h2><span class="step-badge">1</span> Purpose &amp; Two Modes</h2>
+        <span class="section-hint">Configured strictly per workspace via <code>src/lib/modes.ts</code></span>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3><span class="pill pill-emerald">Personal Mode</span> Money &amp; Goals</h3>
+          <p>Answers: <em>"How much is safe to spend this week, and where is my money going?"</em></p>
+          <ul>
+            <li>Quick totals, itemized receipts, bulk entry &amp; recurring payments</li>
+            <li>On-device Tesseract.js receipt OCR &amp; live shelf-label price camera</li>
+            <li>Unit-price comparison (<code>kg/g/L/ml/each</code>) with &plusmn;5% price alerts</li>
+            <li>Payday split (<code>/plan</code>), Monday–Sunday weekly limit &amp; savings goals</li>
+            <li>NZD base currency + daily Frankfurter USD display conversion</li>
+            <li>AI Spending Advisor (Local Ollama or BYOK Gemini / OpenAI / Claude)</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3><span class="pill pill-blue">Business Mode</span> Local NZ Shop Ops</h3>
+          <p>Answers: <em>"Did the shop make money today, what is our NZ GST, and what stock is low?"</em></p>
+          <ul>
+            <li>Fast POS sales (<code>/sales</code>), cash/EFTPOS/bank/tab &amp; WhatsApp tax receipts</li>
+            <li>Automatic <code>StockMovement</code> ledger on every sale, restock, edit &amp; delete</li>
+            <li>Daily Till Close reconciliation (expected vs counted cash variance)</li>
+            <li>P&amp;L Lite, 15% NZ GST summary &amp; accountant-ready CSV exports</li>
+            <li>Multi-user team roles (<code>store_owner</code> → <code>viewer</code>) &amp; email invites</li>
+            <li>30-day free trial, Stripe Checkout / Portal &amp; NZ manual invoice fallback</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. INTERACTIVE USER JOURNEY -->
+    <section id="journey">
+      <div class="section-header">
+        <h2><span class="step-badge">2</span> End-to-End User Journey</h2>
+        <span class="section-hint">Click any stage to inspect its gate logic &amp; files</span>
+      </div>
+      <div class="flow-track" id="journey-track"></div>
+      <div class="detail-box" id="journey-detail" aria-live="polite"></div>
+    </section>
+
+    <!-- 3. SYSTEM ARCHITECTURE SVG -->
+    <section id="architecture">
+      <div class="section-header">
+        <h2><span class="step-badge">3</span> Big-Picture System Architecture</h2>
+        <span class="section-hint">Offline-first client + multi-tenant Firestore + Cloud Functions v2 (<code>australia-southeast1</code>)</span>
+      </div>
+      <div class="diagram-frame">
+        <svg viewBox="0 0 980 390" role="img" aria-label="System architecture diagram">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38e2ab" />
+            </marker>
+            <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#58b4ff" />
+            </marker>
+          </defs>
+
+          <!-- Column 1: Browser PWA -->
+          <rect x="14" y="16" width="235" height="356" rx="14" fill="#13221d" stroke="#2e5246" stroke-width="1.5" />
+          <text x="30" y="42" fill="#38e2ab" font-size="13" font-weight="700">1. BROWSER / INSTALLED PWA</text>
+
+          <rect x="28" y="58" width="207" height="66" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="42" y="82" fill="#e9f5f0" font-size="13" font-weight="700">Vue 3 Views &amp; Components</text>
+          <text x="42" y="100" fill="#93b0a6" font-size="11">PrimeVue 5 · Tailwind 4 · i18n (EN/ES)</text>
+          <text x="42" y="114" fill="#93b0a6" font-size="11">src/views/ · src/components/</text>
+
+          <rect x="28" y="138" width="207" height="70" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="42" y="162" fill="#e9f5f0" font-size="13" font-weight="700">Pinia Stores</text>
+          <text x="42" y="180" fill="#93b0a6" font-size="11">useAuth · useWorkspace · useExpenses</text>
+          <text x="42" y="196" fill="#93b0a6" font-size="11">useAiChat · useRates · useUiPreferences</text>
+
+          <rect x="28" y="222" width="207" height="64" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="42" y="246" fill="#e9f5f0" font-size="13" font-weight="700">Pure Domain Math (src/lib/)</text>
+          <text x="42" y="264" fill="#93b0a6" font-size="11">finance* · stock-ledger · storage (v5)</text>
+          <text x="42" y="278" fill="#93b0a6" font-size="11">modes · regions · saas-types</text>
+
+          <rect x="28" y="298" width="207" height="60" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="42" y="322" fill="#e9f5f0" font-size="13" font-weight="700">On-Device Workers</text>
+          <text x="42" y="340" fill="#93b0a6" font-size="11">Tesseract.js OCR · Local Ollama (opt.)</text>
+
+          <!-- Column 2: Client Storage -->
+          <rect x="286" y="16" width="180" height="356" rx="14" fill="#13221d" stroke="#2e5246" stroke-width="1.5" />
+          <text x="302" y="42" fill="#f6b94c" font-size="13" font-weight="700">2. OFFLINE CACHE</text>
+
+          <rect x="300" y="72" width="152" height="108" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="314" y="96" fill="#e9f5f0" font-size="13" font-weight="700">localStorage</text>
+          <text x="314" y="116" fill="#93b0a6" font-size="11">daily-expenses-v1</text>
+          <text x="314" y="132" fill="#93b0a6" font-size="11">UI layout &amp; locale</text>
+          <text x="314" y="148" fill="#93b0a6" font-size="11">Cached FX &amp; AI chat</text>
+          <text x="314" y="166" fill="#f6b94c" font-size="10.5">Local / Guest / E2EE mode</text>
+
+          <rect x="300" y="204" width="152" height="122" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="314" y="228" fill="#e9f5f0" font-size="13" font-weight="700">IndexedDB Cache</text>
+          <text x="314" y="248" fill="#93b0a6" font-size="11">Firestore multi-tab</text>
+          <text x="314" y="264" fill="#93b0a6" font-size="11">persistentLocalCache</text>
+          <text x="314" y="286" fill="#38e2ab" font-size="10.5">Signed-in Cloud Workspaces</text>
+          <text x="314" y="302" fill="#93b0a6" font-size="10.5">Queues offline writes</text>
+
+          <!-- Column 3: Firebase Cloud -->
+          <rect x="504" y="16" width="230" height="356" rx="14" fill="#13221d" stroke="#2e5246" stroke-width="1.5" />
+          <text x="520" y="42" fill="#58b4ff" font-size="13" font-weight="700">3. FIREBASE (SYDNEY)</text>
+
+          <rect x="518" y="58" width="202" height="62" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="532" y="82" fill="#e9f5f0" font-size="13" font-weight="700">Firebase Auth</text>
+          <text x="532" y="100" fill="#93b0a6" font-size="11">Email/Password + Google Sign-In</text>
+
+          <rect x="518" y="134" width="202" height="114" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="532" y="158" fill="#e9f5f0" font-size="13" font-weight="700">Cloud Firestore + Rules</text>
+          <text x="532" y="178" fill="#93b0a6" font-size="11">users/{uid} · platform/*</text>
+          <text x="532" y="194" fill="#93b0a6" font-size="11">workspaces/{id}/* (ledger, stock,</text>
+          <text x="532" y="208" fill="#93b0a6" font-size="11">sales, members, invites, invoices)</text>
+          <text x="532" y="228" fill="#58b4ff" font-size="10.5">privateDatabases/* (legacy E2EE)</text>
+
+          <rect x="518" y="262" width="202" height="96" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="532" y="286" fill="#e9f5f0" font-size="13" font-weight="700">Cloud Functions v2</text>
+          <text x="532" y="304" fill="#93b0a6" font-size="11">provisioning · stripe · billing</text>
+          <text x="532" y="320" fill="#93b0a6" font-size="11">managed-ai · rollups · triggers</text>
+          <text x="532" y="338" fill="#38e2ab" font-size="10.5">08:00 &amp; 20:00 NZT Daily Crons</text>
+
+          <!-- Column 4: External Services -->
+          <rect x="772" y="16" width="194" height="356" rx="14" fill="#13221d" stroke="#2e5246" stroke-width="1.5" />
+          <text x="788" y="42" fill="#b692ff" font-size="13" font-weight="700">4. EXTERNAL APIS</text>
+
+          <rect x="786" y="64" width="166" height="62" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="800" y="88" fill="#e9f5f0" font-size="13" font-weight="700">Stripe Billing</text>
+          <text x="800" y="106" fill="#93b0a6" font-size="11">Checkout · Portal · Webhooks</text>
+
+          <rect x="786" y="142" width="166" height="62" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="800" y="166" fill="#e9f5f0" font-size="13" font-weight="700">Resend Email</text>
+          <text x="800" y="184" fill="#93b0a6" font-size="11">Invites · Invoices · Digests</text>
+
+          <rect x="786" y="220" width="166" height="62" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="800" y="244" fill="#e9f5f0" font-size="13" font-weight="700">Cloud AI Providers</text>
+          <text x="800" y="262" fill="#93b0a6" font-size="11">Gemini · OpenAI · Claude</text>
+
+          <rect x="786" y="298" width="166" height="58" rx="10" fill="#1a2f28" stroke="#2e5246" />
+          <text x="800" y="322" fill="#e9f5f0" font-size="13" font-weight="700">Frankfurter FX</text>
+          <text x="800" y="340" fill="#93b0a6" font-size="11">Daily NZD ↔ USD Rate</text>
+
+          <!-- Connectors -->
+          <line x1="235" y1="160" x2="298" y2="128" stroke="#38e2ab" stroke-width="2" marker-end="url(#arrow)" />
+          <line x1="235" y1="184" x2="298" y2="255" stroke="#38e2ab" stroke-width="2" marker-end="url(#arrow)" />
+          <line x1="452" y1="255" x2="516" y2="195" stroke="#38e2ab" stroke-width="2" marker-end="url(#arrow)" />
+          <line x1="235" y1="148" x2="516" y2="88" stroke="#58b4ff" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#arrow-blue)" />
+          <line x1="619" y1="262" x2="619" y2="248" stroke="#38e2ab" stroke-width="2" marker-end="url(#arrow)" />
+          <line x1="720" y1="290" x2="784" y2="96" stroke="#38e2ab" stroke-width="2" marker-end="url(#arrow)" />
+          <line x1="720" y1="305" x2="784" y2="174" stroke="#38e2ab" stroke-width="2" marker-end="url(#arrow)" />
+          <line x1="720" y1="320" x2="784" y2="252" stroke="#38e2ab" stroke-width="2" marker-end="url(#arrow)" />
+        </svg>
+      </div>
+    </section>
+
+    <!-- 4. INTERACTIVE SCREEN & ROLE EXPLORER -->
+    <section id="screens">
+      <div class="section-header">
+        <h2><span class="step-badge">4</span> Screens, Modes &amp; Role Permissions</h2>
+        <span class="section-hint">Filter by mode or business role to see what each person can open</span>
+      </div>
+      <div class="filter-bar" id="route-filters" role="group" aria-label="Filter screens by role or mode"></div>
+      <div class="route-grid" id="route-grid"></div>
+    </section>
+
+    <!-- 5. CORE DAILY OPERATIONAL LOOPS -->
+    <section id="loops">
+      <div class="section-header">
+        <h2><span class="step-badge">5</span> Daily Operational Workflows</h2>
+        <span class="section-hint">How everyday actions connect across screens and pure math modules</span>
+      </div>
+
+      <h3 style="margin: 0 0 10px; font-size: 15px; color: var(--accent);">Personal Mode — Weekly Money Loop</h3>
+      <div class="pipeline" style="margin-bottom: 20px;">
+        <div class="pipe-step">
+          <strong>1. Payday &amp; Split</strong>
+          <span>Log income in <code>/plan</code> and split across Bills, Spending, Savings &amp; Invest (<code>finance-personal.ts</code>).</span>
+        </div>
+        <div class="pipe-step">
+          <strong>2. Weekly Limit</strong>
+          <span>Set a recurring Mon–Sun limit on <code>/</code> (<code>WeeklyLimit.vue</code>) to pace daily spending.</span>
+        </div>
+        <div class="pipe-step">
+          <strong>3. Fast Capture</strong>
+          <span>Record quick amounts, itemized purchases, bulk text, or Tesseract receipt scans (<code>ExpenseForm.vue</code>).</span>
+        </div>
+        <div class="pipe-step">
+          <strong>4. Unit-Price Guard</strong>
+          <span>Normalize <code>kg/g/L/ml/each</code> prices and flag items &gt;5% above your average (<code>QuickCompare.vue</code>).</span>
+        </div>
+        <div class="pipe-step">
+          <strong>5. Review &amp; Advise</strong>
+          <span>Inspect charts in <code>/reports</code> or ask <code>/chat</code> for personalized budget tips.</span>
+        </div>
+      </div>
+
+      <h3 style="margin: 0 0 10px; font-size: 15px; color: var(--blue);">Business Mode — Daily Shop &amp; NZ GST Loop</h3>
+      <div class="pipeline">
+        <div class="pipe-step">
+          <strong>1. Record Sale (POS)</strong>
+          <span>Log cash/EFTPOS/bank/tab sale in <code>/sales</code> (<code>SaleForm.vue</code>) &amp; share WhatsApp tax receipt.</span>
+        </div>
+        <div class="pipe-step">
+          <strong>2. Stock Ledger</strong>
+          <span>Itemized sales deduct stock and restock bills add stock via <code>stock-ledger.ts</code> with safe edit/delete reversals.</span>
+        </div>
+        <div class="pipe-step">
+          <strong>3. Low-Stock Reorder</strong>
+          <span>Items below threshold surface in <code>BusinessInventoryView.vue</code> and the 20:00 NZT owner digest.</span>
+        </div>
+        <div class="pipe-step">
+          <strong>4. Daily Till Close</strong>
+          <span>Compare expected cash sales minus cash expenses against counted cash (<code>DailyCloseDrawer.vue</code>).</span>
+        </div>
+        <div class="pipe-step">
+          <strong>5. P&amp;L &amp; NZ 15% GST</strong>
+          <span>Review gross/net profit &amp; net GST payable in <code>BusinessReportsView.vue</code> and export accountant CSVs.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. BILLING & LIFECYCLE STATE MACHINE -->
+    <section id="billing">
+      <div class="section-header">
+        <h2><span class="step-badge">6</span> Business Billing &amp; Lifecycle States</h2>
+        <span class="section-hint">Click any state to see user experience, write access &amp; transitions</span>
+      </div>
+      <div class="state-grid" id="state-grid"></div>
+      <div class="detail-box" id="state-detail" aria-live="polite"></div>
+    </section>
+
+    <!-- 7. DATA FLOW EXPLAINED -->
+    <section id="dataflow">
+      <div class="section-header">
+        <h2><span class="step-badge">7</span> How a Save Travels Through the Code</h2>
+        <span class="section-hint">Single serialized mutation pipeline in <code>src/stores/expenses.ts</code></span>
+      </div>
+      <div class="pipeline">
+        <div class="pipe-step">
+          <strong>Step 1 · UI Boundary</strong>
+          <span>Forms parse money to safe integer cents (<code>parseMoney</code>) and local <code>YYYY-MM-DD</code> dates (<code>finance.ts</code>).</span>
+        </div>
+        <div class="pipe-step">
+          <strong>Step 2 · Serialized Queue</strong>
+          <span><code>useExpenses.change()</code> queues mutations and acquires <code>navigator.locks</code> so multi-tab writes never race.</span>
+        </div>
+        <div class="pipe-step">
+          <strong>Step 3 · Schema Gate</strong>
+          <span><code>parseBackup()</code> (<code>storage.ts</code>) validates the full v5 snapshot before anything hits storage.</span>
+        </div>
+        <div class="pipe-step">
+          <strong>Step 4A · Cloud Workspace</strong>
+          <span>If signed in, <code>workspace.persistAppDataToCloud()</code> diffs records and writes batches (&le;350 ops) to <code>workspaces/{id}/*</code>.</span>
+        </div>
+        <div class="pipe-step">
+          <strong>Step 4B · Local / E2EE</strong>
+          <span>If local-only, writes to <code>localStorage["daily-expenses-v1"]</code> and optionally AES-GCM syncs via <code>cloud.ts</code>.</span>
+        </div>
+      </div>
+    </section>
+
+    <p class="footer-note">
+      Companion Markdown guide: <code>docs/APP_WORKFLOW_AND_PURPOSE.md</code> · Coding &amp; AI guidelines: <code>conductor/code_styleguides/human-readable-code.md</code>
+    </p>
+  </main>
+
+  <script>
+    // Interactive data driving Section 2 (User Journey), Section 4 (Screens & Roles), and Section 6 (Billing States).
+    const JOURNEY_STEPS = [
+      {
+        step: "Stage 1",
+        title: "Bootstrap & Auth Check",
+        sub: "App.vue loading gate",
+        detail:
+          "On startup, Firebase Auth initializes and useWorkspace resolves the user's profile, memberships, and active workspace. While workspace.isResolvingWorkspace is true, App.vue shows the branded loading screen to avoid flashing the wrong mode.",
+        files: ["src/App.vue", "src/stores/auth.ts", "src/stores/workspace.ts"],
+      },
+      {
+        step: "Stage 2",
+        title: "Product Intro Landing",
+        sub: "Logged-out visitors",
+        detail:
+          "When signed out (or onboarding is still pending and route !== '/onboarding'), App.vue renders ProductIntroLanding.vue with feature highlights, NZ business pricing tiers ($19 / $33 / $59 / $99), FAQ, Sign In, Get Started, and a Live Shop Demo CTA.",
+        files: ["src/components/onboarding/ProductIntroLanding.vue", "src/stores/expenses.ts"],
+      },
+      {
+        step: "Stage 3",
+        title: "Onboarding Wizard",
+        sub: "/onboarding (Personal or Business)",
+        detail:
+          "Visitors choose Personal Finance (5 steps: accounts, weekly budget, categories, frequent payments, review), Local Business (6 steps: profile & GST, till/bank accounts, starter catalog, overheads, plan & 30-day trial terms, review), Restore Backup, or Connect Device. AuthModal handles sign-in / sign-up when needed.",
+        files: ["src/components/onboarding/OnboardingFlow.vue", "src/composables/useOnboardingSetup.ts", "src/lib/onboarding.ts"],
+      },
+      {
+        step: "Stage 4",
+        title: "Workspace Provisioning",
+        sub: "Cloud Function + Firestore",
+        detail:
+          "Completing onboarding provisions a Firestore workspace. Business workspaces call provisionBusinessWorkspace (functions/src/provisioning.ts), which enforces trial eligibility via platform/trialRegistry and initializes quotas, billing plan, and membership.",
+        files: ["src/stores/workspace.ts", "functions/src/provisioning.ts", "src/lib/workspace-cloud.ts"],
+      },
+      {
+        step: "Stage 5",
+        title: "Verification & Billing Gates",
+        sub: "Email + Lifecycle status",
+        detail:
+          "Unverified Email/Password users see EmailVerificationGate and cannot write ledger data. Hard-blocked business workspaces (pending_payment, suspended, archived) are locked behind WorkspaceBlockedGate with Stripe Checkout, bank transfer details, and JSON export.",
+        files: ["src/components/auth/EmailVerificationGate.vue", "src/components/billing/WorkspaceBlockedGate.vue", "firestore.rules"],
+      },
+      {
+        step: "Stage 6",
+        title: "Daily App Shell",
+        sub: "Sidebar + Dock + Views",
+        detail:
+          "Verified active/trial workspaces enter the main App.vue shell. Navigation items, mobile dock, settings cards, and dashboard widgets adapt strictly to Personal vs Business mode via MODE_CONFIG and role permissions.",
+        files: ["src/App.vue", "src/main.ts", "src/lib/modes.ts"],
+      },
+    ];
+
+    const ROUTES = [
+      { path: "/", name: "Dashboard / Shop Overview", modes: ["personal", "business"], roles: ["store_owner", "store_admin", "manager", "staff", "viewer"], desc: "Customizable widget hub: weekly limit & safe-to-spend (Personal) or daily sales, break-even, GST & low stock (Business)." },
+      { path: "/expenses", name: "Expenses & Bills", modes: ["personal", "business"], roles: ["store_owner", "store_admin", "manager", "staff", "viewer"], desc: "Searchable ledger with quick/itemized entry, receipt OCR, bulk entry, and CSV export." },
+      { path: "/plan", name: "Money Plan", modes: ["personal"], roles: [], desc: "Personal only: payday allocation split, savings goal buckets, and income log." },
+      { path: "/sales", name: "Sales & Till", modes: ["business"], roles: ["store_owner", "store_admin", "manager", "staff", "viewer"], desc: "Business only: fast POS sales, customer tabs, WhatsApp receipts, and Daily Till Close." },
+      { path: "/products", name: "Products / Inventory", modes: ["personal", "business"], roles: ["store_owner", "store_admin", "manager", "staff", "viewer"], desc: "Unit-price catalog & shelf-label camera (Personal) or stock ledger, margins & reorder list (Business)." },
+      { path: "/shops", name: "Shops / Suppliers", modes: ["personal", "business"], roles: ["store_owner", "store_admin", "manager", "staff", "viewer"], desc: "Merchant spending history (Personal) or supplier contact & spend directory (Business)." },
+      { path: "/reports", name: "Reports / P&L & GST", modes: ["personal", "business"], roles: ["store_owner", "store_admin", "manager", "viewer"], desc: "7 spending charts (Personal) or P&L Lite, 15% NZ GST summary & accountant CSVs (Business)." },
+      { path: "/chat", name: "AI Advisor", modes: ["personal", "business"], roles: ["store_owner", "store_admin", "manager"], desc: "Conversational financial Q&A via Local Ollama, BYOK cloud LLM, or Managed AI." },
+      { path: "/settings/accounts", name: "Accounts / Business Details", modes: ["personal", "business"], roles: ["store_owner", "store_admin"], desc: "Personal account balances & salary, or business GST number, accounts & tax toggles." },
+      { path: "/settings/billing", name: "Billing & Invoices", modes: ["business"], roles: ["store_owner"], desc: "Business owner only: Stripe Checkout, Customer Portal, plan tier, and NZ GST invoices." },
+      { path: "/settings/team", name: "Team & Roles", modes: ["business"], roles: ["store_owner", "store_admin"], desc: "Invite staff by email, assign roles, and manage active store members." },
+      { path: "/settings/data", name: "Data, Sync & Backups", modes: ["personal", "business"], roles: ["store_owner", "store_admin"], desc: "JSON export/restore, undo last delete, and legacy E2EE device connection." },
+      { path: "/docs", name: "Guide & Support", modes: ["personal", "business"], roles: ["store_owner", "store_admin", "manager", "staff", "viewer"], desc: "Mode-aware help guide plus WhatsApp / support ticket drawer." },
+      { path: "/admin", name: "Platform Backoffice", modes: ["admin"], roles: ["platform_owner"], desc: "Platform Owner only: MRR, trial monitoring, store control/impersonation, manual payments & pricing." },
+    ];
+
+    const ROUTE_FILTERS = [
+      { id: "all", label: "All Screens" },
+      { id: "personal", label: "Personal Mode" },
+      { id: "business", label: "Business (All)" },
+      { id: "role:store_owner", label: "Role: store_owner" },
+      { id: "role:store_admin", label: "Role: store_admin" },
+      { id: "role:manager", label: "Role: manager" },
+      { id: "role:staff", label: "Role: staff" },
+      { id: "role:viewer", label: "Role: viewer" },
+      { id: "admin", label: "Platform Owner (/admin)" },
+    ];
+
+    const BILLING_STATES = [
+      {
+        id: "trial",
+        badge: "pill-emerald",
+        access: "Full read + write",
+        summary: "30-day free business trial",
+        detail: "New businesses start here (unless require_payment is enabled or the user already used a trial). Shows a subtle trial countdown banner. Transitions to active on Stripe/manual payment, or past_due when the trial expires at 08:00 NZT.",
+      },
+      {
+        id: "pending_payment",
+        badge: "pill-rose",
+        access: "Hard blocked (Lock Screen)",
+        summary: "Awaiting first payment",
+        detail: "Assigned when a user has already used their one free business trial or when platform policy requires upfront payment. Shows WorkspaceBlockedGate with Stripe Checkout, bank transfer info, and JSON export.",
+      },
+      {
+        id: "active",
+        badge: "pill-emerald",
+        access: "Full read + write",
+        summary: "Paid & current",
+        detail: "Activated automatically by Stripe webhooks (checkout.session.completed / invoice.paid) or manually by the Platform Owner after NZ bank transfer. Moves to past_due if a renewal payment fails.",
+      },
+      {
+        id: "complimentary",
+        badge: "pill-violet",
+        access: "Full read + write",
+        summary: "Owner-granted free access",
+        detail: "Granted in Admin Backoffice for partners, testing, or founding shops. Skips automated invoice creation and overdue escalation.",
+      },
+      {
+        id: "past_due",
+        badge: "pill-amber",
+        access: "Read + write (grace period)",
+        summary: "Payment overdue, warning banner",
+        detail: "The store keeps operating during the grace window while showing an urgent billing banner and sending reminder emails. Escalates to read_only once overdue exceeds graceDays.",
+      },
+      {
+        id: "read_only",
+        badge: "pill-amber",
+        access: "Read-only (writes blocked)",
+        summary: "Data visible, ledger frozen",
+        detail: "Enforced both in the Vue UI (workspace.isWriteBlocked) and in Firestore security rules (canWriteLedger). Store owners can still view reports, export JSON/CSV, and pay via Stripe to unlock immediately.",
+      },
+      {
+        id: "paused",
+        badge: "pill-amber",
+        access: "Read-only (writes blocked)",
+        summary: "Paused by Platform Owner",
+        detail: "Manually set from StoreControlDrawer.vue (e.g. seasonal shop closure). Displays an informational banner and blocks writes until re-enabled.",
+      },
+      {
+        id: "suspended",
+        badge: "pill-rose",
+        access: "Hard blocked (Lock Screen)",
+        summary: "Account locked until paid",
+        detail: "Reached after extended non-payment or manual Platform Owner action. Renders WorkspaceBlockedGate; users can still export their JSON backup (if allowExportWhileBlocked is true) and pay via Stripe to auto-unlock.",
+      },
+      {
+        id: "archived",
+        badge: "pill-rose",
+        access: "Hard blocked (Closed)",
+        summary: "Long-term archived store",
+        detail: "Terminal closed state set by the Platform Owner. Historical data stays retained for compliance and can be exported or reactivated from /admin.",
+      },
+    ];
+
+    function renderJourney(activeIndex) {
+      const track = document.getElementById("journey-track");
+      const detail = document.getElementById("journey-detail");
+      track.innerHTML = "";
+
+      JOURNEY_STEPS.forEach((item, index) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "flow-node" + (index === activeIndex ? " active" : "");
+        btn.innerHTML = `
+          <div class="flow-node-step">${item.step}</div>
+          <div class="flow-node-title">${item.title}</div>
+          <div class="flow-node-sub">${item.sub}</div>
+        `;
+        btn.addEventListener("click", () => renderJourney(index));
+        track.appendChild(btn);
+      });
+
+      const current = JOURNEY_STEPS[activeIndex];
+      const fileTags = current.files.map((f) => `<code>${f}</code>`).join("");
+      detail.innerHTML = `
+        <h4>${current.step}: ${current.title}</h4>
+        <p>${current.detail}</p>
+        <div class="detail-meta">${fileTags}</div>
+      `;
+    }
+
+    function routeMatchesFilter(route, filterId) {
+      if (filterId === "all") return true;
+      if (filterId === "personal") return route.modes.includes("personal");
+      if (filterId === "business") return route.modes.includes("business");
+      if (filterId === "admin") return route.modes.includes("admin");
+      if (filterId.startsWith("role:")) {
+        const role = filterId.replace("role:", "");
+        return route.roles.includes(role);
+      }
+      return true;
+    }
+
+    function renderRoutes(activeFilter) {
+      const bar = document.getElementById("route-filters");
+      const grid = document.getElementById("route-grid");
+      bar.innerHTML = "";
+      grid.innerHTML = "";
+
+      ROUTE_FILTERS.forEach((filter) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "filter-btn" + (filter.id === activeFilter ? " active" : "");
+        btn.textContent = filter.label;
+        btn.addEventListener("click", () => renderRoutes(filter.id));
+        bar.appendChild(btn);
+      });
+
+      ROUTES.forEach((route) => {
+        const matches = routeMatchesFilter(route, activeFilter);
+        const badges = route.modes
+          .map((mode) => {
+            if (mode === "personal") return `<span class="pill pill-emerald">Personal</span>`;
+            if (mode === "business") return `<span class="pill pill-blue">Business</span>`;
+            return `<span class="pill pill-violet">Admin</span>`;
+          })
+          .join(" ");
+
+        const card = document.createElement("div");
+        card.className = "route-card" + (matches ? "" : " dimmed");
+        card.innerHTML = `
+          <div class="route-card-top">
+            <code>${route.path}</code>
+            <div>${badges}</div>
+          </div>
+          <h4>${route.name}</h4>
+          <p>${route.desc}</p>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    function renderBillingStates(activeId) {
+      const grid = document.getElementById("state-grid");
+      const detail = document.getElementById("state-detail");
+      grid.innerHTML = "";
+
+      BILLING_STATES.forEach((state) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "state-pill-card" + (state.id === activeId ? " active" : "");
+        btn.innerHTML = `
+          <span class="pill ${state.badge}">${state.access}</span>
+          <div class="state-name">${state.id}</div>
+          <div class="state-summary">${state.summary}</div>
+        `;
+        btn.addEventListener("click", () => renderBillingStates(state.id));
+        grid.appendChild(btn);
+      });
+
+      const current = BILLING_STATES.find((s) => s.id === activeId) || BILLING_STATES[0];
+      detail.innerHTML = `
+        <h4>State: <code>${current.id}</code> — ${current.access}</h4>
+        <p>${current.detail}</p>
+        <div class="detail-meta">
+          <code>firestore.rules (canWriteLedger)</code>
+          <code>functions/src/billing.ts</code>
+          <code>functions/src/stripe.ts</code>
+          <code>src/stores/workspace.ts</code>
+        </div>
+      `;
+    }
+
+    renderJourney(0);
+    renderRoutes("all");
+    renderBillingStates("trial");
+  </script>
+</body>
+</html>

@@ -1,3 +1,8 @@
+/**
+ * Unit tests for itemized purchases (`src/lib/purchases.ts`), bulk import (`src/lib/bulk.ts`),
+ * receipt parsing (`src/lib/receipt.ts`), and atomic storage writes (`src/lib/storage.ts`).
+ * Guards fractional-quantity integer cents, v1→v2→v5 backup migration, and pre-write validation.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -60,6 +65,7 @@ test("catalog shares products across shops without changing expense snapshots", 
   assert.equal(data.expenses[0].items![0].unitPrice, 350);
   assert.equal(parseBackup(JSON.stringify(data)).expenses[0].amount, 725);
 });
+// `parseBackup` (`src/lib/storage.ts`) upgrades v1 expenses and v2 shop items into current schema safely.
 test("v1 backups migrate and v2 backs up shops, items, and monthly currency limits", () => {
   const legacy = parseBackup(
     JSON.stringify({
@@ -85,6 +91,7 @@ test("v1 backups migrate and v2 backs up shops, items, and monthly currency limi
   rememberPurchase(legacy, draft, () => crypto.randomUUID());
   assert.deepEqual(parseBackup(JSON.stringify(legacy)), legacy);
 });
+// `writeData` (`src/lib/storage.ts`) validates the full payload before invoking `storage.setItem`.
 test("mismatched totals and invalid catalog cannot partially overwrite storage", () => {
   const data = emptyData();
   let writes = 0;

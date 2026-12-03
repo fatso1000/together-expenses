@@ -1,3 +1,8 @@
+/**
+ * E2E spec for `src/App.vue` navigation shell and global toolbar controls: route switching
+ * across main views (`src/main.ts`), EN/ES locale toggle, default dark theme enforcement,
+ * and period month / NZD-USD currency selection.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { AppShellPage } from "../pages/AppShellPage";
 

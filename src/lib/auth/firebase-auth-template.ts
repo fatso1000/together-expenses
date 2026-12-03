@@ -1,3 +1,13 @@
+/**
+ * Production Firebase Authentication provider with free built-in email
+ * confirmation (`sendEmailVerification`), password reset, Google Sign-In,
+ * and Platform Owner custom-claim resolution (`platformOwner: true`).
+ * Activated automatically when `VITE_ENABLE_AUTH=true`.
+ *
+ * Connected to:
+ * - Instantiated by `src/lib/auth/index.ts` and consumed by `src/stores/auth.ts`.
+ * - Uses `getFirebaseApp` from `src/lib/firebase-client.ts` and `PlatformRole` from `src/lib/saas-types.ts`.
+ */
 import type {
   AuthProviderAdapter,
   AuthUser,
@@ -7,18 +17,13 @@ import type { PlatformRole } from "@/lib/saas-types";
 import { createGuestUser } from "@/lib/auth/local-guest-provider";
 import { getFirebaseApp } from "@/lib/firebase-client";
 
-/**
- * Production Firebase Authentication provider with free built-in email
- * confirmation (`sendEmailVerification`), password reset, Google Sign-In,
- * and Platform Owner custom-claim resolution (`platformOwner: true`).
- *
- * Activated automatically when `VITE_ENABLE_AUTH=true`.
- */
 export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
   readonly kind = "firebase" as const;
   readonly isEnabled = true;
   private currentUser: AuthUser = createGuestUser();
   private listeners = new Set<(user: AuthUser) => void>();
+  private authUnsub: (() => void) | null = null;
+  private authEventSeq = 0;
 
   private notify() {
     for (const listener of this.listeners) {
@@ -68,11 +73,17 @@ export class FirebaseAuthProviderTemplate implements AuthProviderAdapter {
 
   async init(): Promise<AuthUser> {
     const { auth, authMod } = await this.getFirebaseAuth();
+    this.authUnsub?.();
+    this.authUnsub = null;
     return new Promise<AuthUser>((resolve) => {
       let resolved = false;
-      authMod.onAuthStateChanged(auth, (fbUser) => {
+      this.authUnsub = authMod.onAuthStateChanged(auth, (fbUser) => {
+        const eventSeq = ++this.authEventSeq;
         void (async () => {
-          this.currentUser = await this.mapFirebaseUser(fbUser);
+          const mapped = await this.mapFirebaseUser(fbUser);
+          // Discard out-of-order `getIdTokenResult()` completions when auth state changes rapidly.
+          if (eventSeq !== this.authEventSeq) return;
+          this.currentUser = mapped;
           this.notify();
           if (!resolved) {
             resolved = true;

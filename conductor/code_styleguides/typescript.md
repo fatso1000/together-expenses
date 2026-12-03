@@ -3,6 +3,17 @@
 This document summarizes key rules and best practices from the Google TypeScript
 Style Guide, which is enforced by the `gts` tool.
 
+> **Local Repository Override:** Where this summary conflicts with established
+> conventions in this repository or with
+> [Human-Readable Code Guidelines](./human-readable-code.md), **local
+> conventions win**:
+> - This repository uses **double quotes (`"`)** for strings across `src/`,
+>   `functions/`, and `tests/`.
+> - Vue SFCs and PrimeVue components use **default imports/exports** as required
+>   by Vite and Vue.
+> - Prioritize human readability, named intermediate variables, and brief
+>   connected comments over terse code.
+
 ## 1. Language Features
 
 -   **Variable Declarations:** Always use `const` or `let`. **`var` is

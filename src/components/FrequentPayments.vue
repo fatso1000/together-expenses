@@ -424,6 +424,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Manages recurring bills (Personal mode) and fixed overhead commitments
+ * (Business mode), supporting 1-tap expense logging, cycle skipping, and templates.
+ *
+ * Connected to:
+ * - Rendered in `PlanView.vue`, `Dashboard.vue`, and `BusinessDashboardWidgets.vue`.
+ * - Uses `src/lib/business-presets.ts` for templates/accounts and `useExpenses` (`src/stores/expenses.ts`) for persistence.
+ */
 import { shallowRef, computed, reactive } from "vue";
 import {
   CalendarClock,
@@ -465,6 +473,7 @@ import { t, categoryLabel } from "@/lib/i18n";
 
 const store = useExpenses();
 
+// --- Drawer Form State & Options ---
 const editingPayment = shallowRef<FrequentPayment | "new" | null>(null);
 const formError = shallowRef("");
 const formBusy = shallowRef(false);
@@ -524,6 +533,7 @@ const accountOptions = computed(() =>
   resolveAccountOptionsForMode(store.isBusinessMode, store.activeAccountsList, t),
 );
 
+// --- Status & Account Helpers ---
 function accountTagLabel(accountId: AccountId): string {
   return resolveAccountLabel(accountId, store.isBusinessMode, store.accountsList, t);
 }
@@ -567,6 +577,7 @@ function dueSeverity(
   return "secondary";
 }
 
+// --- CRUD & Cycle Actions ---
 function openForm(payment?: FrequentPayment) {
   formError.value = "";
   if (payment) {

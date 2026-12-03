@@ -168,7 +168,7 @@
                   <Pencil :size="14" />
                 </Button>
                 <Button
-                  v-if="store.activeAccountsList.length > 1"
+                  v-if="store.activeAccountsList.length > 1 && canDeleteAccounts"
                   type="button"
                   variant="text"
                   severity="danger"
@@ -176,7 +176,7 @@
                   rounded
                   :aria-label="t('common.delete')"
                   :title="t('common.delete')"
-                  @click="store.removeWorkspaceAccount(row.account.id)"
+                  @click="confirmRemoveAccount(row.account)"
                 >
                   <Trash2 :size="14" />
                 </Button>
@@ -258,11 +258,12 @@
             severity="secondary"
             variant="outlined"
             class="min-h-11"
+            :disabled="savingAccount"
             @click="accountDrawerOpen = false"
           >
             {{ t("common.cancel") }}
           </Button>
-          <Button type="submit" severity="primary" class="min-h-11">
+          <Button type="submit" severity="primary" class="min-h-11" :disabled="savingAccount">
             {{ t("common.save") }}
           </Button>
         </div>
@@ -272,7 +273,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef } from "vue";
+/**
+ * Business profile settings (name, NZ region, business type, 15% GST filing
+ * options) and cash/bank/digital account CRUD drawer.
+ *
+ * Connected to:
+ * - Rendered inside `AccountsSettings.vue` and `Settings.vue` in Business mode.
+ * - Updates profile and workspace accounts via `useExpenses` (`src/stores/expenses.ts`).
+ * - Reads presets from `src/lib/business-presets.ts`, `src/lib/modes.ts`, and `src/lib/regions.ts`.
+ */
+import { computed, ref, shallowRef, watch } from "vue";
 import { Building2, Landmark, Pencil, Plus, Trash2 } from "lucide-vue-next";
 import Button from "primevue/button";
 import Card from "primevue/card";
@@ -282,7 +292,9 @@ import Message from "primevue/message";
 import Select from "primevue/select";
 import Tag from "primevue/tag";
 import ToggleSwitch from "primevue/toggleswitch";
+import { useConfirm } from "primevue/useconfirm";
 import { useExpenses, friendlyError } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { BUSINESS_TYPE_PRESETS } from "@/lib/modes";
 import {
   BUSINESS_ACCOUNT_PRESETS,
@@ -294,8 +306,17 @@ import { useI18n } from "@/lib/i18n";
 import type { AccountKind, BusinessType, WorkspaceAccount } from "@/lib/types";
 
 const store = useExpenses();
+const workspace = useWorkspace();
+const confirm = useConfirm();
 const { t } = useI18n();
 
+const canDeleteAccounts = computed(
+  () =>
+    !workspace.isWriteBlocked &&
+    (!workspace.activeWorkspace || workspace.can("delete_records")),
+);
+
+// --- Business Profile & NZ GST Form ---
 const bizName = shallowRef(store.profile.name);
 const regionCode = shallowRef<RegionCode>(store.profile.regionCode ?? "NZ");
 const businessType = shallowRef<BusinessType>(store.profile.businessType ?? "cafe");
@@ -303,6 +324,21 @@ const gstRegistered = shallowRef<boolean>(Boolean(store.profile.gstRegistered));
 const gstInclusive = shallowRef<boolean>(store.profile.gstInclusive ?? true);
 const gstFilingMonths = shallowRef<2 | 6>(store.profile.gstFilingMonths ?? 2);
 const savingProfile = shallowRef(false);
+const savingAccount = shallowRef(false);
+
+// Keep form fields synchronized when cloud hydration or workspace switching replaces `store.profile`.
+watch(
+  () => store.profile,
+  (profile) => {
+    bizName.value = profile.name;
+    regionCode.value = profile.regionCode ?? "NZ";
+    businessType.value = profile.businessType ?? "cafe";
+    gstRegistered.value = Boolean(profile.gstRegistered);
+    gstInclusive.value = profile.gstInclusive ?? true;
+    gstFilingMonths.value = profile.gstFilingMonths ?? 2;
+  },
+  { deep: true },
+);
 
 const regionOptions = computed(() =>
   getAllRegionTemplates().map((preset) => ({
@@ -324,6 +360,7 @@ const gstCycleOptions = computed(() => [
 ]);
 
 async function saveProfile() {
+  if (savingProfile.value) return;
   savingProfile.value = true;
   try {
     await store.updateProfile({
@@ -335,9 +372,30 @@ async function saveProfile() {
       gstInclusive: gstInclusive.value,
       gstFilingMonths: gstFilingMonths.value,
     });
+  } catch (reason) {
+    store.error = friendlyError(reason);
   } finally {
     savingProfile.value = false;
   }
+}
+
+function confirmRemoveAccount(account: WorkspaceAccount) {
+  if (!canDeleteAccounts.value) return;
+  confirm.require({
+    header: t("common.delete"),
+    message: `${t("common.delete")} ${account.name}?`,
+    acceptLabel: t("common.delete"),
+    rejectLabel: t("common.cancel"),
+    acceptProps: { severity: "danger" },
+    rejectProps: { severity: "secondary", variant: "outlined" },
+    accept: async () => {
+      try {
+        await store.removeWorkspaceAccount(account.id);
+      } catch (reason) {
+        store.error = friendlyError(reason);
+      }
+    },
+  });
 }
 
 // Account Drawer
@@ -378,6 +436,8 @@ function openEditAccount(account: WorkspaceAccount) {
 }
 
 async function submitAccount() {
+  if (savingAccount.value) return;
+  savingAccount.value = true;
   accountError.value = "";
   try {
     const initialBalance = parseOptionalMoney(accInitialText.value);
@@ -394,6 +454,8 @@ async function submitAccount() {
     accountDrawerOpen.value = false;
   } catch (reason) {
     accountError.value = friendlyError(reason);
+  } finally {
+    savingAccount.value = false;
   }
 }
 </script>

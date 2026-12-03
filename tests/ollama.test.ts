@@ -1,3 +1,8 @@
+/**
+ * Unit tests for `src/lib/ollama.ts` local LLM host and model configuration.
+ * Verifies default host/model (`http://localhost:11434`, `gemma4:e4b`), trailing-slash normalization,
+ * and localStorage persistence across overrides.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 

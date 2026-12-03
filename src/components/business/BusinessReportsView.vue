@@ -214,6 +214,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business financial reports view featuring NZ GST periods (2-monthly, 6-monthly,
+ * NZ FY), P&L Lite KPIs, Chart.js visualizations, and accountant CSV exports.
+ *
+ * Connected to:
+ * - Rendered inside `Reports.vue` when `store.isBusinessMode` is true.
+ * - Delegates P&L, GST, NZ tax range, and CSV formatting to `src/lib/finance-business.ts`.
+ * - Reads `sales`, `expenses`, `products`, and `profile` from `useExpenses` (`src/stores/expenses.ts`).
+ */
 import { computed, shallowRef } from "vue";
 import { Bar, Doughnut } from "vue-chartjs";
 import { Download, Landmark } from "lucide-vue-next";
@@ -246,6 +255,7 @@ import { useI18n } from "@/lib/i18n";
 const store = useExpenses();
 const { t } = useI18n();
 
+// --- Reporting Period & Date Range ---
 type BizPeriod = "month" | "gst2" | "gst6" | "nzfy" | "all";
 const period = shallowRef<BizPeriod>("month");
 
@@ -290,6 +300,7 @@ const periodExpenses = computed(() =>
       ),
 );
 
+// --- P&L & NZ GST Calculations ---
 const pnl = computed(() =>
   calculateBusinessPnL({
     sales: periodSales.value,
@@ -300,6 +311,7 @@ const pnl = computed(() =>
   }),
 );
 
+// --- Chart.js Datasets & Options ---
 const pnlBarData = computed(() => ({
   labels: [
     t("business.reports.revenue"),
@@ -390,6 +402,7 @@ const doughnutOptions = computed(() => ({
   },
 }));
 
+// --- Accountant CSV Exports ---
 function triggerCsvDownload(filename: string, content: string) {
   const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);

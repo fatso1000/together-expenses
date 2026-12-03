@@ -1,3 +1,10 @@
+/**
+ * Server-authoritative Business workspace provisioning, white-glove admin store
+ * creation, and store ownership transfer.
+ * Triggered by client callables in `src/stores/workspace.ts` (onboarding and
+ * admin drawers). Reads/writes `platform/config`, `platform/trialRegistry`,
+ * `workspaces`, `users`, Firebase Auth, and sends invites via Resend (`email.ts`).
+ */
 import { createHash } from "node:crypto";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
@@ -6,6 +13,19 @@ import { dispatchResendEmail, RESEND_API_KEY } from "./email.js";
 
 const DEFAULT_TRIAL_DAYS = 30;
 const DEFAULT_GRACE_DAYS = 7;
+
+/**
+ * Formats a timestamp as `YYYY-MM-DD` in New Zealand local time (`Pacific/Auckland`)
+ * so billing schedules never drift a day early due to UTC midnight offsets.
+ */
+function formatNzDate(ts: number): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Pacific/Auckland",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(ts));
+}
 
 interface PlanDefinition {
   id: string;
@@ -31,6 +51,14 @@ const FALLBACK_PLANS: readonly PlanDefinition[] = [
     maxProducts: 250,
     includedAiRequests: 0,
     trialDays: 30,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: false,
+      receiptOcr: true,
+      dailyOwnerDigest: false,
+    },
   },
   {
     id: "small-shop",
@@ -42,6 +70,14 @@ const FALLBACK_PLANS: readonly PlanDefinition[] = [
     maxProducts: 1000,
     includedAiRequests: 300,
     trialDays: 30,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: true,
+      receiptOcr: true,
+      dailyOwnerDigest: false,
+    },
   },
   {
     id: "growth-shop",
@@ -53,6 +89,14 @@ const FALLBACK_PLANS: readonly PlanDefinition[] = [
     maxProducts: 3500,
     includedAiRequests: 1000,
     trialDays: 30,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: true,
+      receiptOcr: true,
+      dailyOwnerDigest: true,
+    },
   },
   {
     id: "multi-site",
@@ -64,6 +108,14 @@ const FALLBACK_PLANS: readonly PlanDefinition[] = [
     maxProducts: 15000,
     includedAiRequests: 2500,
     trialDays: 30,
+    defaultFeatures: {
+      quickPos: true,
+      customerInvoicing: true,
+      inventoryTracking: true,
+      staffPinMode: true,
+      receiptOcr: true,
+      dailyOwnerDigest: true,
+    },
   },
 ];
 
@@ -102,10 +154,9 @@ function resolvePlan(
 }
 
 /**
- * Authoritative server-side provisioning for Business workspaces.
- * - Requires verified email and explicit acceptance of the 30-day trial terms.
- * - Enforces single free 30-day trial per normalized email / user account.
- * - Computes server-authoritative trialEndsAt, quotas, and pricing.
+ * Trigger: Client callable (`src/stores/workspace.ts` -> onboarding wizard).
+ * Auth: Signed-in user with verified email (or Platform Owner) and accepted 30-day trial terms.
+ * Collections: Reads `platform/config`, `users/{uid}`, `platform/trialRegistry/entries`; writes `workspaces/{id}`, `members/{uid}`, `meta/settings`, `users/{uid}`, `platform/trialRegistry/entries`, starter `products`/`frequentPayments`.
  */
 export const provisionBusinessWorkspace = onCall(
   { region: "australia-southeast1" },
@@ -134,6 +185,13 @@ export const provisionBusinessWorkspace = onCall(
       billingEmail?: string;
       trialTermsAccepted?: boolean;
       trialTermsVersion?: string;
+      initialSettings?: {
+        profile?: Record<string, unknown> | null;
+        accountsList?: Array<Record<string, unknown>>;
+        customCategories?: Array<Record<string, unknown>>;
+      };
+      initialProducts?: Array<Record<string, unknown>>;
+      initialFrequentPayments?: Array<Record<string, unknown>>;
     };
 
     if (!isOwner && !input.trialTermsAccepted) {
@@ -161,158 +219,226 @@ export const provisionBusinessWorkspace = onCall(
       .update(normalizeEmailForTrialCheck(ownerEmail || request.auth.uid))
       .digest("hex");
 
-    const [userSnap, trialRegSnap] = await Promise.all([
-      db.collection("users").doc(request.auth.uid).get(),
-      db.collection("platform").doc("trialRegistry").collection("entries").doc(emailHash).get(),
-    ]);
-
-    const alreadyUsedTrial =
-      !isOwner &&
-      (Boolean(userSnap.data()?.hasUsedBusinessTrial) || trialRegSnap.exists);
-
     const now = Date.now();
     const trialDays = Math.max(0, Number(plan.trialDays ?? cfg.defaultTrialDays ?? DEFAULT_TRIAL_DAYS));
     const graceDays = Math.max(0, Number(cfg.defaultGraceDays ?? DEFAULT_GRACE_DAYS));
-
-    let lifecycleStatus: string;
-    if (isOwner) {
-      lifecycleStatus = "active";
-    } else if (policy === "require_payment" || alreadyUsedTrial) {
-      lifecycleStatus = "pending_payment";
-    } else {
-      lifecycleStatus = trialDays > 0 ? "trial" : "active";
-    }
-
-    const trialEndsAt = lifecycleStatus === "trial" ? now + trialDays * 24 * 60 * 60 * 1000 : undefined;
-    const nextInvoiceDate = new Date(trialEndsAt ?? now + 30 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10);
-
     const workspaceId = crypto.randomUUID();
     const workspaceName = (input.name || "").trim() || "My NZ Business";
     const interval = input.billingInterval === "year" ? "year" : "month";
     const annualBaseCents = plan.annualPriceCents ?? plan.monthlyPriceCents * 10;
+    const aiRequests = Math.max(0, Number(plan.includedAiRequests ?? 0));
 
-    const workspace = {
-      id: workspaceId,
-      name: workspaceName,
-      mode: "business",
-      regionCode: input.regionCode || "NZ",
-      baseCurrency: input.baseCurrency || "NZD",
-      businessType: input.businessType || "retail",
-      businessSize: input.businessSize || plan.businessSize || "small",
-      ownerUid: request.auth.uid,
-      ownerEmail,
-      lifecycleStatus,
-      allowExportWhileBlocked: true,
-      featureFlags: {
-        quickPos: true,
-        customerInvoicing: true,
-        inventoryTracking: true,
-        staffPinMode: plan.businessSize !== "solo",
-        receiptOcr: true,
-        dailyOwnerDigest: plan.businessSize === "medium" || plan.businessSize === "multi_site",
-        ...(plan.defaultFeatures ?? {}),
-      },
-      billing: {
-        planId: plan.id,
-        planName: plan.name,
-        billingProvider: "manual",
-        billingInterval: interval,
-        monthlyBaseCents: plan.monthlyPriceCents,
-        annualBaseCents,
-        aiAddonCents: 0,
-        currency: "NZD",
-        billingEmail: (input.billingEmail || ownerEmail).trim().toLowerCase(),
-        billingCycleDay: Math.min(28, new Date(now).getDate()),
-        ...(trialEndsAt ? { trialEndsAt } : {}),
-        trialTermsAcceptedAt: now,
-        trialTermsVersion: input.trialTermsVersion || "2026-11-v1",
-        nextInvoiceDate,
-        overdueDays: 0,
-        graceDays,
-      },
-      managedAi: {
-        enabled: false,
-        provider: "gemini",
-        model: "gemini-3.5-flash-lite",
-        monthlyRequestLimit: Math.max(300, plan.includedAiRequests ?? 300),
-        monthlyTokenLimit: Math.max(300, plan.includedAiRequests ?? 300) * 2000,
-        extraMonthlyFeeCents: 0,
-      },
-      quotas: {
-        maxUsers: plan.maxUsers,
-        maxProducts: plan.maxProducts,
-        maxMonthlyAiRequests: Math.max(300, plan.includedAiRequests ?? 300),
-      },
-      stats: {
-        memberCount: 1,
-        productCount: 0,
-        expenseCount: 0,
-        saleCount: 0,
-        lastActivityAt: now,
-      },
-      notificationPrefs: {
-        billingEmails: true,
-        overdueAlerts: true,
-        lowStockDigest: true,
-        systemAlerts: true,
-        alertEmails: ownerEmail ? [ownerEmail] : [],
-      },
-      supportBanner: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const batch = db.batch();
+    const userRef = db.collection("users").doc(request.auth.uid);
+    const trialRegRef = db.collection("platform").doc("trialRegistry").collection("entries").doc(emailHash);
     const wsRef = db.collection("workspaces").doc(workspaceId);
-    batch.set(wsRef, workspace);
-    batch.set(wsRef.collection("members").doc(request.auth.uid), {
-      uid: request.auth.uid,
-      email: ownerEmail,
-      displayName: String(request.auth.token.name || ownerEmail.split("@")[0] || "Owner"),
-      role: "store_owner",
-      status: "active",
-      joinedAt: now,
-      updatedAt: now,
-    });
-    batch.set(
-      db.collection("users").doc(request.auth.uid),
-      {
-        defaultWorkspaceId: workspaceId,
-        ...(lifecycleStatus === "trial" ? { hasUsedBusinessTrial: true, firstTrialWorkspaceId: workspaceId } : {}),
-        memberships: {
-          [workspaceId]: {
-            workspaceId,
-            workspaceName,
-            mode: "business",
-            role: "store_owner",
-            lifecycleStatus,
-          },
+
+    const starterProducts = Array.isArray(input.initialProducts)
+      ? input.initialProducts.slice(0, Math.min(50, plan.maxProducts))
+      : [];
+    const starterFrequent = Array.isArray(input.initialFrequentPayments)
+      ? input.initialFrequentPayments.slice(0, 30)
+      : [];
+
+    // Run trial eligibility check + workspace creation atomically inside a transaction
+    // so concurrent requests from the same account/email cannot claim two free trials.
+    const { workspace, alreadyUsedTrial } = await db.runTransaction(async (tx) => {
+      const [userSnap, trialRegSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(trialRegRef),
+      ]);
+
+      const usedTrial =
+        !isOwner &&
+        (Boolean(userSnap.data()?.hasUsedBusinessTrial) || trialRegSnap.exists);
+
+      let lifecycleStatus: string;
+      if (isOwner) {
+        lifecycleStatus = "active";
+      } else if (policy === "require_payment" || usedTrial) {
+        lifecycleStatus = "pending_payment";
+      } else {
+        lifecycleStatus = trialDays > 0 ? "trial" : "active";
+      }
+
+      const trialEndsAt =
+        lifecycleStatus === "trial" ? now + trialDays * 24 * 60 * 60 * 1000 : undefined;
+      const nextInvoiceDate = formatNzDate(trialEndsAt ?? now + 30 * 24 * 60 * 60 * 1000);
+
+      const wsDoc = {
+        id: workspaceId,
+        name: workspaceName,
+        mode: "business",
+        regionCode: input.regionCode || "NZ",
+        baseCurrency: input.baseCurrency || "NZD",
+        businessType: input.businessType || "retail",
+        businessSize: input.businessSize || plan.businessSize || "small",
+        ownerUid: request.auth!.uid,
+        ownerEmail,
+        lifecycleStatus,
+        allowExportWhileBlocked: true,
+        featureFlags: {
+          quickPos: true,
+          customerInvoicing: true,
+          inventoryTracking: true,
+          staffPinMode: plan.businessSize !== "solo",
+          receiptOcr: true,
+          dailyOwnerDigest: plan.businessSize === "medium" || plan.businessSize === "multi_site",
+          ...(plan.defaultFeatures ?? {}),
         },
-        lastLoginAt: now,
-      },
-      { merge: true },
-    );
-    if (lifecycleStatus === "trial" && !isOwner) {
-      batch.set(
-        db.collection("platform").doc("trialRegistry").collection("entries").doc(emailHash),
+        billing: {
+          planId: plan.id,
+          planName: plan.name,
+          billingProvider: "manual",
+          billingInterval: interval,
+          monthlyBaseCents: plan.monthlyPriceCents,
+          annualBaseCents,
+          aiAddonCents: 0,
+          currency: "NZD",
+          billingEmail: (input.billingEmail || ownerEmail).trim().toLowerCase(),
+          billingCycleDay: Math.min(28, Math.max(1, Number(formatNzDate(now).slice(8, 10)) || 1)),
+          ...(trialEndsAt ? { trialEndsAt } : {}),
+          trialTermsAcceptedAt: now,
+          trialTermsVersion: input.trialTermsVersion || "2026-11-v1",
+          nextInvoiceDate,
+          overdueDays: 0,
+          graceDays,
+        },
+        managedAi: {
+          enabled: false,
+          provider: "gemini",
+          model: "gemini-2.5-flash",
+          monthlyRequestLimit: aiRequests,
+          monthlyTokenLimit: aiRequests * 2000,
+          extraMonthlyFeeCents: 0,
+        },
+        quotas: {
+          maxUsers: plan.maxUsers,
+          maxProducts: plan.maxProducts,
+          maxMonthlyAiRequests: aiRequests,
+        },
+        stats: {
+          memberCount: 1,
+          productCount: starterProducts.length,
+          expenseCount: 0,
+          saleCount: 0,
+          lastActivityAt: now,
+        },
+        notificationPrefs: {
+          billingEmails: true,
+          overdueAlerts: true,
+          lowStockDigest: true,
+          systemAlerts: true,
+          alertEmails: ownerEmail ? [ownerEmail] : [],
+        },
+        supportBanner: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      tx.set(wsRef, wsDoc);
+      tx.set(wsRef.collection("members").doc(request.auth!.uid), {
+        uid: request.auth!.uid,
+        email: ownerEmail,
+        displayName: String(request.auth!.token.name || ownerEmail.split("@")[0] || "Owner"),
+        role: "store_owner",
+        status: "active",
+        joinedAt: now,
+        updatedAt: now,
+      });
+
+      // Persist initial onboarding settings server-side so workspaces starting in `pending_payment`
+      // do not lose accounts, GST preferences, or starter catalog before payment completes.
+      const defaultProfile = {
+        mode: "business",
+        name: workspaceName,
+        regionCode: wsDoc.regionCode,
+        baseCurrency: wsDoc.baseCurrency,
+        businessType: wsDoc.businessType,
+        businessSize: wsDoc.businessSize,
+        gstRegistered: true,
+        gstRatePercent: 15,
+        gstInclusive: true,
+        gstFilingMonths: 2,
+        createdAt: now,
+        updatedAt: now,
+      };
+      tx.set(wsRef.collection("meta").doc("settings"), {
+        profile: input.initialSettings?.profile
+          ? { ...defaultProfile, ...input.initialSettings.profile, mode: "business", name: workspaceName }
+          : defaultProfile,
+        accountsList: Array.isArray(input.initialSettings?.accountsList)
+          ? input.initialSettings.accountsList
+          : [],
+        customCategories: Array.isArray(input.initialSettings?.customCategories)
+          ? input.initialSettings.customCategories
+          : [],
+        weeklyLimit: 0,
+        limits: [],
+        categoryLimits: [],
+        accounts: { globalInitialNZD: 0, nzInitialNZD: 0 },
+        salary: { weeklyAverageNZD: 0, payDayOfWeek: 1 },
+        updatedAt: now,
+      });
+
+      tx.set(
+        userRef,
         {
-          workspaceId,
-          ownerUid: request.auth.uid,
-          createdAt: now,
+          defaultWorkspaceId: workspaceId,
+          ...(lifecycleStatus === "trial"
+            ? { hasUsedBusinessTrial: true, firstTrialWorkspaceId: workspaceId }
+            : {}),
+          memberships: {
+            [workspaceId]: {
+              workspaceId,
+              workspaceName,
+              mode: "business",
+              role: "store_owner",
+              lifecycleStatus,
+            },
+          },
+          lastLoginAt: now,
         },
         { merge: true },
       );
+
+      if (lifecycleStatus === "trial" && !isOwner) {
+        tx.set(
+          trialRegRef,
+          {
+            workspaceId,
+            ownerUid: request.auth!.uid,
+            createdAt: now,
+          },
+          { merge: true },
+        );
+      }
+
+      return { workspace: wsDoc, alreadyUsedTrial: usedTrial };
+    });
+
+    // Write starter onboarding catalog & overheads outside the core transaction so large lists
+    // never bloat the transaction footprint (also works when lifecycleStatus is `pending_payment`).
+    if (starterProducts.length > 0 || starterFrequent.length > 0) {
+      const starterBatch = db.batch();
+      for (const product of starterProducts) {
+        const productId = typeof product.id === "string" && product.id ? product.id : crypto.randomUUID();
+        starterBatch.set(wsRef.collection("products").doc(productId), { ...product, id: productId });
+      }
+      for (const overhead of starterFrequent) {
+        const overheadId = typeof overhead.id === "string" && overhead.id ? overhead.id : crypto.randomUUID();
+        starterBatch.set(wsRef.collection("frequentPayments").doc(overheadId), { ...overhead, id: overheadId });
+      }
+      await starterBatch.commit();
     }
-    await batch.commit();
 
     return { workspace, alreadyUsedTrial };
   },
 );
 
 /**
- * Platform Owner white-glove store provisioning for walk-in / local clients.
+ * Trigger: Client callable (`src/stores/workspace.ts` -> `NewClientStoreDrawer.vue`).
+ * Auth: Platform Owner (`assertPlatformOwner`).
+ * Collections: Reads `platform/config` & Firebase Auth; writes `workspaces/{id}`, `meta/settings`, `members/{uid}` + `users/{uid}` (or `invites/{id}`), and sends invite via Resend.
  */
 export const adminCreateClientWorkspace = onCall(
   {
@@ -349,9 +475,8 @@ export const adminCreateClientWorkspace = onCall(
     const lifecycleStatus = input.initialStatus || "trial";
     const trialDays = Math.max(0, Number(input.trialDays ?? plan.trialDays ?? DEFAULT_TRIAL_DAYS));
     const trialEndsAt = lifecycleStatus === "trial" ? now + trialDays * 24 * 60 * 60 * 1000 : undefined;
-    const nextInvoiceDate = new Date(trialEndsAt ?? now + 30 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10);
+    const nextInvoiceDate = formatNzDate(trialEndsAt ?? now + 30 * 24 * 60 * 60 * 1000);
+    const aiRequests = Math.max(0, Number(plan.includedAiRequests ?? 0));
 
     let ownerUid = "";
     let ownerDisplayName = normalizedEmail.split("@")[0] || "Owner";
@@ -359,7 +484,11 @@ export const adminCreateClientWorkspace = onCall(
       const fbUser = await getAuth().getUserByEmail(normalizedEmail);
       ownerUid = fbUser.uid;
       ownerDisplayName = fbUser.displayName || ownerDisplayName;
-    } catch {
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== "auth/user-not-found") {
+        throw err;
+      }
       ownerUid = "";
     }
 
@@ -382,6 +511,7 @@ export const adminCreateClientWorkspace = onCall(
         staffPinMode: plan.businessSize !== "solo",
         receiptOcr: true,
         dailyOwnerDigest: plan.businessSize === "medium" || plan.businessSize === "multi_site",
+        ...(plan.defaultFeatures ?? {}),
       },
       billing: {
         planId: plan.id,
@@ -393,7 +523,7 @@ export const adminCreateClientWorkspace = onCall(
         aiAddonCents: 0,
         currency: "NZD",
         billingEmail: normalizedEmail,
-        billingCycleDay: Math.min(28, new Date(now).getDate()),
+        billingCycleDay: Math.min(28, Math.max(1, Number(formatNzDate(now).slice(8, 10)) || 1)),
         ...(trialEndsAt ? { trialEndsAt } : {}),
         nextInvoiceDate,
         overdueDays: 0,
@@ -402,15 +532,15 @@ export const adminCreateClientWorkspace = onCall(
       managedAi: {
         enabled: false,
         provider: "gemini",
-        model: "gemini-3.5-flash-lite",
-        monthlyRequestLimit: Math.max(300, plan.includedAiRequests ?? 300),
-        monthlyTokenLimit: Math.max(300, plan.includedAiRequests ?? 300) * 2000,
+        model: "gemini-2.5-flash",
+        monthlyRequestLimit: aiRequests,
+        monthlyTokenLimit: aiRequests * 2000,
         extraMonthlyFeeCents: 0,
       },
       quotas: {
         maxUsers: plan.maxUsers,
         maxProducts: plan.maxProducts,
-        maxMonthlyAiRequests: Math.max(300, plan.includedAiRequests ?? 300),
+        maxMonthlyAiRequests: aiRequests,
       },
       stats: {
         memberCount: ownerUid ? 1 : 0,
@@ -449,6 +579,19 @@ export const adminCreateClientWorkspace = onCall(
         createdAt: now,
         updatedAt: now,
       },
+      // Seed default Business accounts matching `src/lib/storage.ts` so `loadWorkspaceAppData`
+      // never falls back to Personal `global`/`nz` accounts for admin-created stores.
+      accountsList: [
+        { id: "biz-bank", name: "Business Bank Account", kind: "bank", currency: "NZD", initialBalance: 0, archived: false },
+        { id: "biz-cash", name: "Cash Register / Till", kind: "cash", currency: "NZD", initialBalance: 0, archived: false },
+        { id: "biz-eftpos", name: "EFTPOS Settlement", kind: "digital", currency: "NZD", initialBalance: 0, archived: false },
+      ],
+      customCategories: [],
+      weeklyLimit: 0,
+      limits: [],
+      categoryLimits: [],
+      accounts: { globalInitialNZD: 0, nzInitialNZD: 0 },
+      salary: { weeklyAverageNZD: 0, payDayOfWeek: 1 },
       updatedAt: now,
     });
 
@@ -518,7 +661,9 @@ export const adminCreateClientWorkspace = onCall(
 );
 
 /**
- * Platform Owner: atomically transfer store ownership to another user by email.
+ * Trigger: Client callable (`src/stores/workspace.ts` -> `StoreControlDrawer.vue`).
+ * Auth: Platform Owner (`assertPlatformOwner`).
+ * Collections: Reads `workspaces/{id}` & Firebase Auth; updates `workspaces/{id}`, `members`, `users`, and appends `workspaces/{id}/auditLogs`.
  */
 export const adminTransferOwnership = onCall(
   { region: "australia-southeast1" },
@@ -561,22 +706,28 @@ export const adminTransferOwnership = onCall(
     });
 
     if (oldOwnerUid && oldOwnerUid !== targetUser.uid) {
-      batch.set(
-        wsRef.collection("members").doc(oldOwnerUid),
-        { role: "store_admin", updatedAt: now },
-        { merge: true },
-      );
-      batch.set(
-        db.collection("users").doc(oldOwnerUid),
-        {
-          memberships: {
-            [workspaceId]: {
-              role: "store_admin",
+      // Only downgrade `oldOwnerUid` if they actually have a membership doc in this store;
+      // avoids synthesizing an incomplete member doc when replacing a Platform Owner placeholder.
+      const oldMemberRef = wsRef.collection("members").doc(oldOwnerUid);
+      const oldMemberSnap = await oldMemberRef.get();
+      if (oldMemberSnap.exists) {
+        batch.set(
+          oldMemberRef,
+          { role: "store_admin", updatedAt: now },
+          { merge: true },
+        );
+        batch.set(
+          db.collection("users").doc(oldOwnerUid),
+          {
+            memberships: {
+              [workspaceId]: {
+                role: "store_admin",
+              },
             },
           },
-        },
-        { merge: true },
-      );
+          { merge: true },
+        );
+      }
     }
 
     batch.set(
@@ -607,8 +758,9 @@ export const adminTransferOwnership = onCall(
       },
       { merge: true },
     );
-    batch.set(wsRef.collection("auditLogs").doc(crypto.randomUUID()), {
-      id: crypto.randomUUID(),
+    const transferAuditId = crypto.randomUUID();
+    batch.set(wsRef.collection("auditLogs").doc(transferAuditId), {
+      id: transferAuditId,
       workspaceId,
       actorUid: request.auth!.uid,
       actorEmail: String(request.auth!.token.email || "platform_owner"),

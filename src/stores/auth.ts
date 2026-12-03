@@ -1,3 +1,13 @@
+/**
+ * Authentication session store: manages current user identity, email verification
+ * status/cooldown, platform-owner role, and Auth modal UI state.
+ *
+ * Persistence: Delegates session persistence to `src/lib/auth.ts` (Firebase Auth SDK
+ * when configured, or local guest mode). Modal/busy/error refs are ephemeral.
+ * Connected to:
+ * - Consumed by `App.vue`, `AuthModal.vue`, `EmailVerificationGate.vue`, `AccountBadge.vue`, and `SidebarAccountMenu.vue`.
+ * - Observed by `src/stores/workspace.ts` and `src/stores/expenses.ts` to trigger cloud bootstrap on sign-in.
+ */
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import {
@@ -8,6 +18,7 @@ import {
 } from "@/lib/auth";
 
 export const useAuth = defineStore("auth", () => {
+  // --- Auth Provider & Reactive Session State ---
   const provider = createAuthProvider();
   const user = ref<AuthUser>(provider.getCurrentUser());
   const status = shallowRef<AuthStatus>(
@@ -36,6 +47,9 @@ export const useAuth = defineStore("auth", () => {
     () => isAuthenticated.value && user.value.platformRole === "platform_owner",
   );
 
+  // --- Auth Initialization & Listener ---
+  // Wait for `provider.init()` to settle before marking an anonymous callback as `"guest"`
+  // so returning Firebase users do not flash a guest state on initial page load.
   let authInitialized = !provider.isEnabled;
 
   provider.onAuthStateChanged((nextUser) => {
@@ -61,6 +75,7 @@ export const useAuth = defineStore("auth", () => {
       });
   }
 
+  // --- Verification Cooldown & Modal Controls ---
   function startVerificationCooldown(seconds = 60) {
     if (cooldownTimer) clearInterval(cooldownTimer);
     verificationCooldownSec.value = seconds;
@@ -90,6 +105,7 @@ export const useAuth = defineStore("auth", () => {
     notice.value = "";
   }
 
+  // --- Authentication Actions ---
   async function signInWithEmail(credentials: EmailPasswordCredentials) {
     busy.value = true;
     error.value = "";
@@ -190,6 +206,11 @@ export const useAuth = defineStore("auth", () => {
     busy.value = true;
     error.value = "";
     notice.value = "";
+    if (cooldownTimer) {
+      clearInterval(cooldownTimer);
+      cooldownTimer = null;
+    }
+    verificationCooldownSec.value = 0;
     try {
       await provider.signOut();
     } catch (reason) {

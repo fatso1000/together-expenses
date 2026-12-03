@@ -1,3 +1,11 @@
+/**
+ * Core domain types, default category lists, and `AppData` v5 schema definitions
+ * shared across Personal Money & Goals and Local NZ Business Operations.
+ *
+ * Connected to:
+ * - Validated and persisted by `src/lib/storage.ts`, `src/lib/cloud.ts`, and `src/lib/workspace-cloud.ts`.
+ * - Consumed by Pinia stores (`src/stores/expenses.ts`) and calculation helpers in `src/lib/`.
+ */
 import type { RegionCode } from "@/lib/regions";
 
 export const defaultCategories = [

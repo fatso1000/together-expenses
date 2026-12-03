@@ -1,3 +1,8 @@
+/**
+ * Page object for the Expenses ledger view (`/#/expenses` → `src/views/Expenses.vue` in
+ * `src/main.ts`): period tabs, search/category/account/sort filters, CSV export, row
+ * actions (repeat/delete), and the bulk-entry dialog.
+ */
 import { type Page, type Locator, expect } from "@playwright/test";
 
 export class ExpensesPage {

@@ -47,10 +47,27 @@
         </Button>
       </div>
     </div>
+
+    <div v-if="auth.error || auth.notice" class="mt-2 w-full">
+      <p v-if="auth.error" class="text-xs font-medium text-[var(--danger)] m-0">
+        {{ auth.error }}
+      </p>
+      <p v-else-if="auth.notice" class="text-xs font-medium text-accent m-0">
+        {{ auth.notice }}
+      </p>
+    </div>
   </Message>
 </template>
 
 <script setup lang="ts">
+/**
+ * Warning banner prompting newly registered users to verify their email
+ * address before cloud workspace creation is unlocked.
+ *
+ * Connected to:
+ * - Rendered in `App.vue` when `auth.needsEmailVerification` is true.
+ * - Triggers verification resend and status checks via `useAuth` (`src/stores/auth.ts`).
+ */
 import { MailCheck } from "lucide-vue-next";
 import Button from "primevue/button";
 import Message from "primevue/message";

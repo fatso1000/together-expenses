@@ -1,3 +1,8 @@
+/**
+ * Unit tests for localization (`src/lib/i18n.js`) and local runtime detection (`src/lib/ollama.js`).
+ * Verifies English/Argentinian Spanish translation lookups, parameter interpolation, locale toggling,
+ * missing-key fallback, and `isLocalDesktopApp` hostname detection.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 

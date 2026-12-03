@@ -1,3 +1,11 @@
+/**
+ * Personal finance calculations: payday allocation splits, safe-to-spend pacing,
+ * goal bucket progress, emergency runway, and unified income/deposit logs.
+ *
+ * Connected to:
+ * - Called by `src/stores/expenses.ts`, `PlanView.vue`, `AccountsView.vue`, and `ReportsView.vue`.
+ * - Aggregates legacy `savingsRecords` alongside v5 `incomes` via `LEGACY_DEPOSIT_ACCOUNT_ID`.
+ */
 import type {
   AllocationPlan,
   Expense,
@@ -71,9 +79,9 @@ export function calculatePaydayAllocation(
   incomeCents: number,
   plan: AllocationPlan = DEFAULT_ALLOCATION_PLAN,
 ): PaydayAllocationBreakdown {
-  const safeIncome = Math.max(0, Math.round(incomeCents));
+  const safeIncome = Math.max(0, Number.isFinite(incomeCents) ? Math.round(incomeCents) : 0);
   const billsCents = Math.round((safeIncome * plan.billsPercent) / 100);
-  const spendingCents = Math.round((safeIncome * plan.spendingPercent) / 100);
+  let spendingCents = Math.round((safeIncome * plan.spendingPercent) / 100);
   const savingsCents = Math.round((safeIncome * plan.savingsPercent) / 100);
   const investCents = Math.round((safeIncome * plan.investPercent) / 100);
   const totalPercent =
@@ -81,6 +89,15 @@ export function calculatePaydayAllocation(
     plan.spendingPercent +
     plan.savingsPercent +
     plan.investPercent;
+
+  // When buckets total exactly 100%, fold any +/-1-2 cent rounding residual into spending
+  // (when non-zero) so allocated buckets reconcile cleanly with `incomeCents`.
+  if (totalPercent === 100 && safeIncome > 0) {
+    const residual = safeIncome - (billsCents + spendingCents + savingsCents + investCents);
+    if (residual !== 0 && spendingCents + residual >= 0) {
+      spendingCents += residual;
+    }
+  }
 
   return {
     incomeCents: safeIncome,
@@ -111,7 +128,8 @@ export function calculateSafeToSpend(input: {
   allocationPlan?: AllocationPlan;
   daysLeftInWeek: number;
 }): SafeToSpendSummary {
-  const daysLeft = Math.max(1, Math.min(7, Math.round(input.daysLeftInWeek)));
+  const safeDaysRaw = Number.isFinite(input.daysLeftInWeek) ? input.daysLeftInWeek : 1;
+  const daysLeft = Math.max(1, Math.min(7, Math.round(safeDaysRaw)));
   const plan = input.allocationPlan ?? DEFAULT_ALLOCATION_PLAN;
   const reservedBillsCents = totalFrequentWeekly(input.frequentPayments);
 
@@ -267,8 +285,10 @@ export function calculatePersonalCashflow(
   expenses: Expense[],
   savings: SavingsRecord[],
 ) {
-  const incomeCents = totalIncome(incomes);
-  const spentCents = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const nzdIncomes = incomes.filter((entry) => !entry.currency || entry.currency === "NZD");
+  const nzdExpenses = expenses.filter((entry) => !entry.currency || entry.currency === "NZD");
+  const incomeCents = totalIncome(nzdIncomes);
+  const spentCents = nzdExpenses.reduce((sum, e) => sum + e.amount, 0);
   const savingsDepositsCents = savings.reduce((sum, s) => sum + s.amount, 0);
   const netCents = incomeCents - spentCents;
   const actualSavingsRate =

@@ -1,3 +1,9 @@
+/**
+ * Source-text PrimeVue migration tests for `App.vue`, `ExpenseForm.vue`, `WeeklyLimit.vue`,
+ * `ItemEditor.vue`, and `PurchaseItemRow.vue`.
+ * Guards usage of PrimeVue `Button`, `AutoComplete`, `InputText`, `Textarea`, `DatePicker`,
+ * `Select`, `Checkbox`, `SelectButton`, and `Drawer` while banning legacy raw controls.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

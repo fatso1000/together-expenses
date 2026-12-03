@@ -219,6 +219,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business onboarding step 4: selects billing plan/interval, displays the mandatory 30-day free trial disclaimer, and captures billing contact email.
+ * Rendered by `OnboardingFlow.vue` when `setup.currentStepId === "business_billing"`.
+ * Connects to `useOnboardingSetup.ts` (`businessForm`, `selectBillingPlan`), `useWorkspace`, `useAuth`, and `src/lib/saas-types.ts`.
+ */
 import { computed } from "vue";
 import { Check, CheckCircle2, CreditCard, MessageCircle, ShieldAlert } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -234,7 +239,7 @@ import {
   getPlanEffectivePriceCents,
   type BillingPlan,
 } from "@/lib/saas-types";
-import { money, today } from "@/lib/finance";
+import { formatIsoDate, money, today } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
 import type { OnboardingSetupContext } from "@/composables/useOnboardingSetup";
 
@@ -275,10 +280,11 @@ function effectivePrice(plan: BillingPlan): number {
 
 const todayLabel = computed(() => today());
 
+// Preview the estimated end date of the trial; the authoritative `trialEndsAt` timestamp is set server-side on provisioning.
 const estimatedTrialEndDate = computed(() => {
   const days = Math.max(0, selectedPlan.value.trialDays || 30);
   const end = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-  return end.toISOString().slice(0, 10);
+  return formatIsoDate(end);
 });
 
 const whatsappUrl = computed(() =>

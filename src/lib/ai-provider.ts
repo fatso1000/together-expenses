@@ -1,3 +1,14 @@
+/**
+ * Unified AI provider configuration, connection diagnostics, and text/JSON generation
+ * supporting local Ollama, BYOK (Gemini, Claude, OpenAI), and Managed Cloud AI proxy.
+ *
+ * Connected to:
+ * - Used by `src/lib/ai-chat.ts`, `src/lib/ai-reports.ts`, `src/lib/ollama.ts`,
+ *   and `src/views/SettingsAiView.vue`.
+ * - `setManagedAiRuntimeContext` is synced by `src/stores/workspace.ts`; when active,
+ *   requests route via `callCloudFunction("managedAiGenerate")` in `src/lib/workspace-cloud.ts`
+ *   to `functions/src/ai.ts`.
+ */
 export type AiProviderId = "ollama" | "gemini" | "claude" | "openai";
 
 export interface AiProviderPresetModel {
@@ -378,6 +389,54 @@ function formatHttpError(providerLabel: string, status: number, bodyText: string
   return `${providerLabel} request failed (${status}): ${detail || "Unexpected API error"}`;
 }
 
+function validateOllamaHost(rawHost: string): string {
+  const trimmed = rawHost.trim().replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Invalid Ollama host URL. Use http://127.0.0.1:11434 or http://localhost:11434.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Ollama host must use http:// or https://.");
+  }
+  return parsed.origin;
+}
+
+function createLinkedAbortController(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): { controller: AbortController; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("AI request timed out.", "AbortError"));
+  }, timeoutMs);
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason ?? new DOMException("Request cancelled.", "AbortError"));
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const cleanup = () => {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  };
+  return { controller, cleanup };
+}
+
+function matchesOllamaModel(installedName: string, targetModel: string): boolean {
+  const installed = installedName.trim().toLowerCase();
+  const target = targetModel.trim().toLowerCase();
+  if (!target) return false;
+  if (installed === target) return true;
+  if (!target.includes(":") && installed === `${target}:latest`) return true;
+  return false;
+}
+
 export async function checkAiConnection(
   provider?: AiProviderId,
   overrideConfig?: AiProviderSettings,
@@ -401,10 +460,25 @@ export async function checkAiConnection(
       };
     }
 
+    let safeHost: string;
+    try {
+      safeHost = validateOllamaHost(host);
+    } catch (err) {
+      return {
+        ok: false,
+        provider: "ollama",
+        host,
+        model: targetModel,
+        availableModels: [],
+        isModelPresent: false,
+        error: err instanceof Error ? err.message : "Invalid Ollama host URL.",
+      };
+    }
+
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 6000);
     try {
-      const res = await fetch(`${host}/api/tags`, {
+      const res = await fetch(`${safeHost}/api/tags`, {
         method: "GET",
         signal: controller.signal,
       });
@@ -412,7 +486,7 @@ export async function checkAiConnection(
         return {
           ok: false,
           provider: "ollama",
-          host,
+          host: safeHost,
           model: targetModel,
           availableModels: [],
           isModelPresent: false,
@@ -421,16 +495,13 @@ export async function checkAiConnection(
       }
       const data = (await res.json()) as { models?: { name: string }[] };
       const availableModels = (data.models || []).map((m) => m.name);
-      const baseModel = targetModel.toLowerCase().split(":")[0];
-      const isModelPresent = availableModels.some(
-        (m) =>
-          m.toLowerCase() === targetModel.toLowerCase() ||
-          m.toLowerCase().startsWith(baseModel),
+      const isModelPresent = availableModels.some((m) =>
+        matchesOllamaModel(m, targetModel),
       );
       return {
         ok: true,
         provider: "ollama",
-        host,
+        host: safeHost,
         model: targetModel,
         availableModels,
         isModelPresent,
@@ -502,9 +573,12 @@ export async function checkAiConnection(
 
     if (targetProvider === "gemini") {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}`,
         {
           method: "GET",
+          headers: {
+            "x-goog-api-key": apiKey,
+          },
           signal: controller.signal,
         },
       );
@@ -550,7 +624,7 @@ export async function checkAiConnection(
     const data = (await res.json()) as { data?: { id: string }[] };
     const ids = (data.data || []).map((m) => m.id);
     const isModelPresent =
-      ids.length === 0 ||
+      ids.length > 0 &&
       ids.some((id) => id === targetModel || id.startsWith(targetModel));
     return {
       ok: true,
@@ -590,185 +664,215 @@ export interface GenerateAiTextParams {
 }
 
 export async function generateAiText(params: GenerateAiTextParams): Promise<string> {
-  // Route through the server-side Platform-Owner Managed AI proxy when enabled
-  // for this store, keeping master API keys strictly server-side.
-  if (managedAiRuntime?.enabled && !params.configOverride) {
-    const { callCloudFunction } = await import("@/lib/workspace-cloud");
-    const response = await callCloudFunction<
-      {
-        workspaceId: string;
-        systemPrompt: string;
-        userPrompt: string;
-        temperature: number;
-        maxTokens?: number;
-        jsonMode: boolean;
-      },
-      { text: string }
-    >("managedAiGenerate", {
-      workspaceId: managedAiRuntime.workspaceId,
-      systemPrompt: params.systemPrompt,
-      userPrompt: params.userPrompt,
-      temperature: params.temperature ?? 0.2,
-      ...(params.maxTokens ? { maxTokens: params.maxTokens } : {}),
-      jsonMode: params.jsonMode ?? true,
-    });
-    return (response.text || "").trim();
+  if (params.signal?.aborted) {
+    throw new DOMException("Request cancelled.", "AbortError");
   }
 
-  const config = params.configOverride ?? getAiConfig();
-  const provider = config.activeProvider;
-  const temperature = params.temperature ?? 0.2;
-  const jsonMode = params.jsonMode ?? true;
+  // Enforce a 45-second timeout across every AI provider path, linked to any caller AbortSignal.
+  const { controller, cleanup } = createLinkedAbortController(params.signal, 45_000);
+  const signal = controller.signal;
 
-  if (provider === "ollama") {
-    if (!isLocalDesktopRuntime()) {
+  try {
+    // Route through the server-side Platform-Owner Managed AI proxy when enabled
+    // for this store, keeping master API keys strictly server-side.
+    if (managedAiRuntime?.enabled && !params.configOverride) {
+      const { callCloudFunction } = await import("@/lib/workspace-cloud");
+      const abortPromise = new Promise<never>((_, reject) => {
+        if (signal.aborted) {
+          reject(new DOMException("Request cancelled.", "AbortError"));
+          return;
+        }
+        signal.addEventListener(
+          "abort",
+          () => reject(new DOMException("Request cancelled.", "AbortError")),
+          { once: true },
+        );
+      });
+      const response = await Promise.race([
+        callCloudFunction<
+          {
+            workspaceId: string;
+            systemPrompt: string;
+            userPrompt: string;
+            temperature: number;
+            maxTokens?: number;
+            jsonMode: boolean;
+          },
+          { text: string }
+        >("managedAiGenerate", {
+          workspaceId: managedAiRuntime.workspaceId,
+          systemPrompt: params.systemPrompt,
+          userPrompt: params.userPrompt,
+          temperature: params.temperature ?? 0.2,
+          ...(params.maxTokens ? { maxTokens: params.maxTokens } : {}),
+          jsonMode: params.jsonMode ?? true,
+        }),
+        abortPromise,
+      ]);
+      return (response.text || "").trim();
+    }
+
+    const config = params.configOverride ?? getAiConfig();
+    const provider = config.activeProvider;
+    const temperature = params.temperature ?? 0.2;
+    const jsonMode = params.jsonMode ?? true;
+
+    if (provider === "ollama") {
+      if (!isLocalDesktopRuntime()) {
+        throw new Error(
+          "Local Ollama is unavailable on the hosted web app. Add a Gemini, Claude, or OpenAI key in AI Settings.",
+        );
+      }
+
+      const host = validateOllamaHost(config.ollama.host);
+      const model = config.ollama.model;
+      const options: Record<string, number> = { temperature };
+      if (params.maxTokens) {
+        options.num_predict = params.maxTokens;
+      }
+
+      const response = await fetch(`${host}/api/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model,
+          prompt: `${params.systemPrompt}\n\n${params.userPrompt}`,
+          stream: false,
+          ...(jsonMode ? { format: "json" } : {}),
+          options,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
+      }
+
+      const result = (await response.json()) as { response?: string };
+      return (result.response || "").trim();
+    }
+
+    const apiKey = config[provider].apiKey.trim();
+    const model = config[provider].model;
+    if (!apiKey) {
       throw new Error(
-        "Local Ollama is unavailable on the hosted web app. Add a Gemini, Claude, or OpenAI key in AI Settings.",
+        `No API key configured for ${getProviderMeta(provider).name}. Open Settings → AI Settings to add your key.`,
       );
     }
 
-    const host = config.ollama.host.replace(/\/+$/, "");
-    const model = config.ollama.model;
-    const options: Record<string, number> = { temperature };
-    if (params.maxTokens) {
-      options.num_predict = params.maxTokens;
+    if (provider === "openai") {
+      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+        body: JSON.stringify({
+          model,
+          temperature,
+          ...(params.maxTokens ? { max_tokens: params.maxTokens } : {}),
+          ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+          messages: [
+            { role: "system", content: params.systemPrompt },
+            { role: "user", content: params.userPrompt },
+          ],
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(formatHttpError("OpenAI", response.status, await response.text()));
+      }
+
+      const result = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      return (result.choices?.[0]?.message?.content || "").trim();
     }
 
-    const response = await fetch(`${host}/api/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: params.signal,
-      body: JSON.stringify({
-        model,
-        prompt: `${params.systemPrompt}\n\n${params.userPrompt}`,
-        stream: false,
-        ...(jsonMode ? { format: "json" } : {}),
-        options,
-      }),
-    });
+    if (provider === "gemini") {
+      // Pass Gemini API key via `x-goog-api-key` header instead of URL query string so keys never leak in URL logs.
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        signal,
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: params.systemPrompt }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: params.userPrompt }],
+            },
+          ],
+          generationConfig: {
+            temperature,
+            ...(params.maxTokens ? { maxOutputTokens: params.maxTokens } : {}),
+            ...(jsonMode ? { responseMimeType: "application/json" } : {}),
+          },
+        }),
+      });
 
-    if (!response.ok) {
-      throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
+      if (!response.ok) {
+        throw new Error(formatHttpError("Gemini", response.status, await response.text()));
+      }
+
+      const result = (await response.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+      const parts = result.candidates?.[0]?.content?.parts ?? [];
+      return parts
+        .map((part) => part.text || "")
+        .join("")
+        .trim();
     }
 
-    const result = (await response.json()) as { response?: string };
-    return (result.response || "").trim();
-  }
-
-  const apiKey = config[provider].apiKey.trim();
-  const model = config[provider].model;
-  if (!apiKey) {
-    throw new Error(
-      `No API key configured for ${getProviderMeta(provider).name}. Open Settings → AI Settings to add your key.`,
-    );
-  }
-
-  if (provider === "openai") {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    // Claude (Anthropic Messages API)
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true",
       },
-      signal: params.signal,
+      signal,
       body: JSON.stringify({
         model,
+        max_tokens: params.maxTokens ?? 1400,
         temperature,
-        ...(params.maxTokens ? { max_tokens: params.maxTokens } : {}),
-        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+        system: params.systemPrompt,
         messages: [
-          { role: "system", content: params.systemPrompt },
-          { role: "user", content: params.userPrompt },
-        ],
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(formatHttpError("OpenAI", response.status, await response.text()));
-    }
-
-    const result = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    return (result.choices?.[0]?.message?.content || "").trim();
-  }
-
-  if (provider === "gemini") {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: params.signal,
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: params.systemPrompt }],
-        },
-        contents: [
           {
             role: "user",
-            parts: [{ text: params.userPrompt }],
+            content: params.userPrompt,
           },
         ],
-        generationConfig: {
-          temperature,
-          ...(params.maxTokens ? { maxOutputTokens: params.maxTokens } : {}),
-          ...(jsonMode ? { responseMimeType: "application/json" } : {}),
-        },
       }),
     });
 
     if (!response.ok) {
-      throw new Error(formatHttpError("Gemini", response.status, await response.text()));
+      throw new Error(formatHttpError("Claude", response.status, await response.text()));
     }
 
     const result = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
+      content?: Array<{ type?: string; text?: string }>;
     };
-    const parts = result.candidates?.[0]?.content?.parts ?? [];
-    return parts
-      .map((part) => part.text || "")
+    return (result.content || [])
+      .filter((block) => block.type === "text" && typeof block.text === "string")
+      .map((block) => block.text)
       .join("")
       .trim();
+  } finally {
+    cleanup();
   }
-
-  // Claude (Anthropic Messages API)
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "anthropic-dangerous-direct-browser-access": "true",
-    },
-    signal: params.signal,
-    body: JSON.stringify({
-      model,
-      max_tokens: params.maxTokens ?? 1400,
-      temperature,
-      system: params.systemPrompt,
-      messages: [
-        {
-          role: "user",
-          content: params.userPrompt,
-        },
-      ],
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(formatHttpError("Claude", response.status, await response.text()));
-  }
-
-  const result = (await response.json()) as {
-    content?: Array<{ type?: string; text?: string }>;
-  };
-  return (result.content || [])
-    .filter((block) => block.type === "text" && typeof block.text === "string")
-    .map((block) => block.text)
-    .join("")
-    .trim();
 }
 
 export async function generateAiJson<T>(params: GenerateAiTextParams): Promise<T> {

@@ -1,3 +1,8 @@
+/**
+ * Source-text UI governance tests for `src/App.vue` and `src/locales/{en,es}.json`.
+ * Guards the CSS/SVG grain background layers on `SidebarLayout` and verifies PrimeVue
+ * `SidebarTrigger` toggle icons and bilingual accessibility labels.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

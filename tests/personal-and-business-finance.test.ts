@@ -1,3 +1,9 @@
+/**
+ * Unit tests for `src/lib/finance-personal.ts`, `src/lib/finance-business.ts`, `src/lib/stock-ledger.ts`,
+ * `src/lib/demo-data.ts`, and v5 `parseBackup` (`src/lib/storage.ts`).
+ * Guards payday allocations, NZ 15% GST (`3/23` inclusive), P&L Lite, daily till close,
+ * NZ April–March financial year / GST period ranges, and reversible stock ledger movements.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -71,6 +77,7 @@ test("personal money plan computes payday split, safe-to-spend, goals, and runwa
   assert.equal(calculateRunwayMonths(900000, 300000), 3);
 });
 
+// NZ 15% GST-inclusive extracts 3/23 of the gross total (`calculateGst` in `src/lib/finance-business.ts`).
 test("NZ GST math handles inclusive (3/23) and exclusive rates deterministically", () => {
   // $115.00 GST-inclusive at 15% => exact $15.00 GST
   assert.equal(calculateGst(11500, 15, true), 1500);
@@ -210,6 +217,7 @@ test("business P&L, break-even, till close, NZ FY, and GST periods compute accur
   assert.match(buildPnLCsv("May 2026", pnl), /Net GST Payable to IRD/);
 });
 
+// `applyStockForSale` / `reverseStockMovementsForSource` (`src/lib/stock-ledger.ts`) track source IDs so edits replace prior movements idempotently.
 test("stock ledger deducts on sale, reverses accurately on edit/delete, and restocks on COGS expense", () => {
   const data = emptyData("business");
   data.products.push({

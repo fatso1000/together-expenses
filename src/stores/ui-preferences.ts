@@ -1,3 +1,12 @@
+/**
+ * Visual UI preferences store: manages per-mode (`personal` vs `business`) dashboard
+ * widget order/visibility, background preset/custom gradient theme, and customizer drawer state.
+ *
+ * Persistence: `localStorage` only (`expenses-ui-preferences-v1`); visual layout stays per-device.
+ * Connected to:
+ * - `Dashboard.vue`, `BusinessDashboardWidgets.vue`, `DashboardCustomizer.vue`, `Settings.vue`, and `App.vue`.
+ * - `src/stores/expenses.ts` syncs `activeMode` via `setMode()`, and `src/lib/dashboard-layout.ts` normalizes IDs.
+ */
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import type { AppMode } from "@/lib/types";
@@ -41,6 +50,7 @@ const VALID_PRESETS = new Set<string>([
 ]);
 const VALID_DIRECTIONS = new Set<string>(["135deg", "180deg", "45deg", "radial"]);
 
+// --- LocalStorage Hydration ---
 function readPersistedPreferences(): {
   personal: ModeLayoutPreferences;
   business: ModeLayoutPreferences;
@@ -67,6 +77,21 @@ function readPersistedPreferences(): {
 
     const parsed = JSON.parse(raw) as Partial<PersistedUiPreferences>;
     const custom = parsed.customGradient;
+    const resolvedPreset =
+      typeof parsed.backgroundPreset === "string" &&
+      VALID_PRESETS.has(parsed.backgroundPreset)
+        ? (parsed.backgroundPreset as BackgroundPresetId)
+        : defaults.backgroundPreset;
+    const resolvedDirection =
+      typeof custom?.direction === "string" &&
+      VALID_DIRECTIONS.has(custom.direction)
+        ? (custom.direction as GradientDirection)
+        : DEFAULT_CUSTOM_GRADIENT.direction;
+    const resolvedGrain =
+      typeof custom?.grain === "boolean"
+        ? custom.grain
+        : DEFAULT_CUSTOM_GRADIENT.grain;
+
     return {
       personal: {
         widgetOrder: normalizeDashboardOrder(parsed.widgetOrder, "personal"),
@@ -82,11 +107,7 @@ function readPersistedPreferences(): {
           "business",
         ),
       },
-      backgroundPreset:
-        typeof parsed.backgroundPreset === "string" &&
-        VALID_PRESETS.has(parsed.backgroundPreset)
-          ? (parsed.backgroundPreset as BackgroundPresetId)
-          : defaults.backgroundPreset,
+      backgroundPreset: resolvedPreset,
       customGradient: {
         startColor: normalizeHexColor(
           custom?.startColor ?? "",
@@ -100,15 +121,8 @@ function readPersistedPreferences(): {
           custom?.glowColor ?? "",
           DEFAULT_CUSTOM_GRADIENT.glowColor,
         ),
-        direction:
-          typeof custom?.direction === "string" &&
-          VALID_DIRECTIONS.has(custom.direction)
-            ? (custom.direction as GradientDirection)
-            : DEFAULT_CUSTOM_GRADIENT.direction,
-        grain:
-          typeof custom?.grain === "boolean"
-            ? custom.grain
-            : DEFAULT_CUSTOM_GRADIENT.grain,
+        direction: resolvedDirection,
+        grain: resolvedGrain,
       },
     };
   } catch {
@@ -119,6 +133,7 @@ function readPersistedPreferences(): {
 export const useUiPreferences = defineStore("ui-preferences", () => {
   const initial = readPersistedPreferences();
 
+  // --- Reactive Layout & Theme State ---
   const activeMode = shallowRef<AppMode>("personal");
   const personalOrder = ref<DashboardWidgetId[]>(initial.personal.widgetOrder);
   const personalHidden = ref<DashboardWidgetId[]>(initial.personal.hiddenWidgets);
@@ -131,6 +146,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
   const customizerOpen = shallowRef(false);
   const customizerTab = shallowRef<"layout" | "background">("layout");
 
+  // --- Mode-Scoped Layout Computed Proxies ---
   const widgetOrder = computed<DashboardWidgetId[]>({
     get: () =>
       activeMode.value === "business" ? businessOrder.value : personalOrder.value,
@@ -173,6 +189,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
     BACKGROUND_PRESETS.find((p) => p.id === backgroundPreset.value) ?? null,
   );
 
+  // --- Persistence & Customizer Drawer Actions ---
   function setMode(mode: AppMode) {
     activeMode.value = mode;
   }
@@ -203,6 +220,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
     customizerOpen.value = false;
   }
 
+  // --- Dashboard Layout & Background Actions ---
   function reorderWidgets(fromId: DashboardWidgetId, toId: DashboardWidgetId) {
     widgetOrder.value = reorderWidgetList(widgetOrder.value, fromId, toId);
     persist();
@@ -219,6 +237,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
   }
 
   function hideWidget(widgetId: DashboardWidgetId) {
+    // Keep at least one widget visible so the dashboard can never become an empty canvas.
     if (visibleWidgets.value.length <= 1) return;
     if (!hiddenWidgets.value.includes(widgetId)) {
       hiddenWidgets.value = [...hiddenWidgets.value, widgetId];
@@ -243,9 +262,18 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
   }
 
   function updateCustomGradient(patch: Partial<CustomGradientConfig>) {
+    const nextDirection =
+      typeof patch.direction === "string" && VALID_DIRECTIONS.has(patch.direction)
+        ? (patch.direction as GradientDirection)
+        : customGradient.value.direction;
+    const nextGrain =
+      typeof patch.grain === "boolean" ? patch.grain : customGradient.value.grain;
+
     customGradient.value = {
       ...customGradient.value,
       ...patch,
+      direction: nextDirection,
+      grain: nextGrain,
       startColor: normalizeHexColor(
         patch.startColor ?? customGradient.value.startColor,
         DEFAULT_CUSTOM_GRADIENT.startColor,

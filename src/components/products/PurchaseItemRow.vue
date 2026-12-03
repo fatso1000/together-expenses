@@ -143,6 +143,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Editable itemized purchase row used inside expense editors and `QuickCompare.vue`.
+ * Resolves matching products/aliases from `src/lib/products.ts` and previews unit-price warnings via `PriceWarning.vue`.
+ * Connects to `src/lib/purchases.ts` (`lineTotal`, `validQuantity`) and `src/lib/finance.ts`.
+ */
 import { computed } from "vue";
 import { Trash2, Link } from "lucide-vue-next";
 import Card from "primevue/card";
@@ -207,13 +212,18 @@ function select(product: Product) {
 const parsed = computed<PurchaseItem | null>(() => {
   try {
     if (!props.item.price.trim()) return null;
+
     const unitPrice = signedMoney(props.item.price);
     const quantity = Number(props.item.quantity);
     const size = Number(props.item.size ?? "1");
+    // Accept either "2" or "-2" for item discounts by normalizing to a positive deduction.
     const discount = Math.abs(signedMoney(props.item.discount ?? ""));
-    if (unitPrice < 0 || !validQuantity(quantity) || !validQuantity(size))
+
+    if (unitPrice < 0 || !validQuantity(quantity) || !validQuantity(size)) {
       return null;
-    const item = {
+    }
+
+    const candidate: PurchaseItem = {
       id: props.item.id,
       title: props.item.title,
       unitPrice,
@@ -223,8 +233,9 @@ const parsed = computed<PurchaseItem | null>(() => {
       unit: props.item.unit ?? "each",
       productId: product.value?.id,
     };
-    if (lineTotal(item) < 0) return null;
-    return item;
+
+    if (lineTotal(candidate) < 0) return null;
+    return candidate;
   } catch {
     return null;
   }

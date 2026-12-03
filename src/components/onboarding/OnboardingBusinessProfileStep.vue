@@ -178,6 +178,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business onboarding step 1: captures business name, region template, business size tier, business type preset, and 15% NZ GST settings.
+ * Rendered by `OnboardingFlow.vue` when `setup.currentStepId === "business_profile"`.
+ * Connects to `useOnboardingSetup.ts` (`businessForm`, `selectBusinessSize`), `useWorkspace`, `src/lib/modes.ts`, `src/lib/regions.ts`, and `src/lib/saas-types.ts`.
+ */
 import { computed } from "vue";
 import { Building2 } from "lucide-vue-next";
 import Button from "primevue/button";

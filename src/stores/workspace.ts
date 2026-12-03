@@ -1,6 +1,19 @@
+/**
+ * Multi-tenant cloud workspace store: owns platform config, user memberships, active
+ * workspace lifecycle/quotas/RBAC, team invites, Stripe checkout/portal triggers, and
+ * Platform Owner backoffice controls + safe impersonation.
+ *
+ * Persistence boundary: Firestore & Firebase Cloud Functions v2 via `src/lib/workspace-cloud.ts`.
+ * Only the last selected `ACTIVE_WORKSPACE_KEY` ID is cached in `localStorage`.
+ *
+ * Connected to: `App.vue`, `src/stores/expenses.ts` (`lastLoadedAppData` hydration),
+ * `src/stores/auth.ts`, `src/lib/ai-provider.ts`, `AdminBackoffice.vue`, `BillingSettings.vue`,
+ * `TeamSettings.vue`, `firestore.rules`, and `functions/src/{provisioning,stripe,billing,workspace-triggers}.ts`.
+ */
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useAuth } from "@/stores/auth";
+import { formatIsoDate } from "@/lib/finance";
 import {
   DEFAULT_PLATFORM_CONFIG,
   TRIAL_TERMS_VERSION,
@@ -89,6 +102,7 @@ export interface ImpersonationState {
 export const useWorkspace = defineStore("workspace", () => {
   const auth = useAuth();
 
+  // --- Store State & Realtime Workspace Listener ---
   const platformConfig = ref<PlatformConfig>({ ...DEFAULT_PLATFORM_CONFIG });
   const userProfile = ref<UserProfileDocument | null>(null);
   const activeWorkspace = ref<WorkspaceDocument | null>(null);
@@ -120,6 +134,8 @@ export const useWorkspace = defineStore("workspace", () => {
     }
   }
 
+  // Keep the active workspace doc synced in real time so Stripe webhooks or Platform Owner
+  // lifecycle updates (`trial` -> `active` / `read_only`) take effect without a full reload.
   function attachWorkspaceListener(workspaceId: string) {
     detachWorkspaceListener();
     try {
@@ -137,6 +153,7 @@ export const useWorkspace = defineStore("workspace", () => {
     }
   }
 
+  // --- Derived Workspace Membership, Roles, Lifecycle & Quotas ---
   const memberships = computed<UserMembershipSummary[]>(() =>
     Object.values(userProfile.value?.memberships ?? {}),
   );
@@ -162,11 +179,9 @@ export const useWorkspace = defineStore("workspace", () => {
     return false;
   });
 
-  const isPlatformOwner = computed(
-    () =>
-      auth.isPlatformOwner ||
-      userProfile.value?.platformRole === "platform_owner",
-  );
+  // Trust the verified Firebase Auth custom claim exclusively so revoked platform admins
+  // cannot retain client-side `/admin` access from a stale Firestore `users/{uid}` cache.
+  const isPlatformOwner = computed(() => auth.isPlatformOwner);
 
   const activeRole = computed<StoreRole | null>(() => {
     if (!activeWorkspace.value) return null;
@@ -174,8 +189,11 @@ export const useWorkspace = defineStore("workspace", () => {
       return impersonation.value.writeEnabled ? "store_owner" : "viewer";
     }
     const uid = auth.user.uid;
-    const member = members.value.find((m) => m.uid === uid && m.status === "active");
-    if (member) return member.role;
+    const memberRecord = members.value.find((m) => m.uid === uid);
+    if (memberRecord) {
+      // Never fall back to cached `userProfile.memberships` if live membership is disabled/inactive.
+      return memberRecord.status === "active" ? memberRecord.role : null;
+    }
     const summary = userProfile.value?.memberships?.[activeWorkspace.value.id];
     if (summary) return summary.role;
     if (activeWorkspace.value.ownerUid === uid) return "store_owner";
@@ -316,6 +334,7 @@ export const useWorkspace = defineStore("workspace", () => {
     );
   }
 
+  // --- Workspace Bootstrap, Selection & Cloud Persistence ---
   async function initPlatformConfig() {
     platformConfig.value = await loadPlatformConfig();
   }
@@ -340,7 +359,12 @@ export const useWorkspace = defineStore("workspace", () => {
     };
   }
 
+  // Monotonic counters used to discard stale async loads when auth or workspace switches overlap.
+  let bootstrapRequestSeq = 0;
+  let selectRequestSeq = 0;
+
   async function bootstrapForAuthenticatedUser() {
+    const requestSeq = ++bootstrapRequestSeq;
     if (!auth.isAuthenticated) {
       bootstrappedUid.value = null;
       switchingWorkspace.value = false;
@@ -368,25 +392,40 @@ export const useWorkspace = defineStore("workspace", () => {
         emailVerified: auth.user.emailVerified,
         platformRole: auth.user.platformRole,
       });
-      if (!auth.isAuthenticated || auth.user.uid !== targetUid) return;
+      if (requestSeq !== bootstrapRequestSeq || !auth.isAuthenticated || auth.user.uid !== targetUid) {
+        return;
+      }
       userProfile.value = profile;
 
       const savedId =
         typeof localStorage !== "undefined"
           ? localStorage.getItem(ACTIVE_WORKSPACE_KEY)
           : null;
-      const targetId =
-        (savedId && profile.memberships?.[savedId] ? savedId : null) ||
-        profile.defaultWorkspaceId ||
-        Object.keys(profile.memberships ?? {})[0] ||
-        null;
+      const membershipIds = Object.keys(profile.memberships ?? {});
+      const candidateIds = [
+        ...(savedId && profile.memberships?.[savedId] ? [savedId] : []),
+        ...(profile.defaultWorkspaceId ? [profile.defaultWorkspaceId] : []),
+        ...membershipIds,
+      ].filter((id, index, arr) => Boolean(id) && arr.indexOf(id) === index);
 
-      if (targetId) {
-        await selectWorkspace(targetId, { trackSwitching: false });
-      } else {
+      let opened = false;
+      for (const candidateId of candidateIds) {
+        if (requestSeq !== bootstrapRequestSeq) return;
+        const loaded = await selectWorkspace(candidateId, {
+          trackSwitching: false,
+          manageLoading: false,
+        });
+        if (loaded) {
+          opened = true;
+          break;
+        }
+      }
+      if (!opened && requestSeq === bootstrapRequestSeq) {
+        detachWorkspaceListener();
         activeWorkspace.value = null;
         lastLoadedAppData.value = null;
       }
+      if (requestSeq !== bootstrapRequestSeq) return;
       if (auth.user.email && auth.user.emailVerified) {
         incomingInvites.value = await findPendingInvitesForEmail(auth.user.email).catch(
           () => [],
@@ -395,30 +434,39 @@ export const useWorkspace = defineStore("workspace", () => {
         incomingInvites.value = [];
       }
     } catch (reason) {
-      error.value =
-        reason instanceof Error ? reason.message : "Failed to load workspace.";
+      if (requestSeq === bootstrapRequestSeq) {
+        error.value =
+          reason instanceof Error ? reason.message : "Failed to load workspace.";
+      }
     } finally {
-      loading.value = false;
-      if (auth.isAuthenticated && auth.user.uid === targetUid) {
-        bootstrappedUid.value = targetUid;
+      if (requestSeq === bootstrapRequestSeq) {
+        loading.value = false;
+        if (auth.isAuthenticated && auth.user.uid === targetUid) {
+          bootstrappedUid.value = targetUid;
+        }
       }
     }
   }
 
   async function selectWorkspace(
     workspaceId: string,
-    options?: { trackSwitching?: boolean },
+    options?: { trackSwitching?: boolean; manageLoading?: boolean },
   ): Promise<AppData | null> {
-    const shouldTrackSwitch =
-      options?.trackSwitching ??
-      (auth.isAuthenticated && bootstrappedUid.value === auth.user.uid);
-    loading.value = true;
+    const requestSeq = ++selectRequestSeq;
+    const isInitialBootstrap =
+      !auth.isAuthenticated || bootstrappedUid.value !== auth.user.uid;
+    const shouldTrackSwitch = options?.trackSwitching ?? !isInitialBootstrap;
+    const shouldManageLoading = options?.manageLoading ?? true;
+    if (shouldManageLoading) {
+      loading.value = true;
+    }
     if (shouldTrackSwitch) {
       switchingWorkspace.value = true;
     }
     error.value = "";
     try {
       const ws = await fetchWorkspaceDoc(workspaceId);
+      if (requestSeq !== selectRequestSeq) return null;
       if (!ws) {
         throw new Error("Workspace not found or access denied.");
       }
@@ -432,6 +480,7 @@ export const useWorkspace = defineStore("workspace", () => {
           fetchWorkspaceAiUsage(workspaceId, currentMonth).catch(() => null),
           loadWorkspaceAppData(workspaceId),
         ]);
+      if (requestSeq !== selectRequestSeq) return null;
       const alignedAppData = alignAppDataWithWorkspace(appData, ws);
       activeWorkspace.value = ws;
       attachWorkspaceListener(workspaceId);
@@ -469,13 +518,19 @@ export const useWorkspace = defineStore("workspace", () => {
       lastLoadedAppData.value = alignedAppData;
       return alignedAppData;
     } catch (reason) {
-      error.value =
-        reason instanceof Error ? reason.message : "Could not open workspace.";
+      if (requestSeq === selectRequestSeq) {
+        error.value =
+          reason instanceof Error ? reason.message : "Could not open workspace.";
+      }
       return null;
     } finally {
-      loading.value = false;
-      if (shouldTrackSwitch) {
-        switchingWorkspace.value = false;
+      if (requestSeq === selectRequestSeq) {
+        if (shouldManageLoading) {
+          loading.value = false;
+        }
+        if (shouldTrackSwitch) {
+          switchingWorkspace.value = false;
+        }
       }
     }
   }
@@ -500,49 +555,59 @@ export const useWorkspace = defineStore("workspace", () => {
         "You already have a personal project. Switch to it from the account menu.",
       );
     }
-    const plan =
-      platformConfig.value.pricingPlans.find((p) => p.id === params.planId) ??
-      (mode === "business"
-        ? getPlanForBusinessSize(params.businessSize, platformConfig.value.pricingPlans)
-        : undefined);
+    const explicitPlan = platformConfig.value.pricingPlans.find(
+      (p) => p.id === params.planId,
+    );
+    const sizeFallbackPlan =
+      mode === "business"
+        ? getPlanForBusinessSize(
+            params.businessSize,
+            platformConfig.value.pricingPlans,
+          )
+        : undefined;
+    const plan = explicitPlan ?? sizeFallbackPlan;
 
     let created: WorkspaceDocument | null = null;
     if (mode === "business") {
-      try {
-        const res = await callCloudFunction<
-          Record<string, unknown>,
-          { workspace: WorkspaceDocument; alreadyUsedTrial?: boolean }
-        >("provisionBusinessWorkspace", {
-          name: params.initialData.profile?.name?.trim() || "My NZ Business",
-          businessType: params.initialData.profile?.businessType ?? "retail",
-          businessSize: params.businessSize ?? params.initialData.profile?.businessSize ?? "small",
-          regionCode: params.initialData.profile?.regionCode ?? "NZ",
-          baseCurrency: params.initialData.profile?.baseCurrency ?? "NZD",
-          planId: plan?.id,
-          billingInterval: params.billingInterval ?? "month",
-          billingEmail: params.billingEmail,
-          trialTermsAccepted: Boolean(params.trialTermsAccepted),
-          trialTermsVersion: TRIAL_TERMS_VERSION,
-        });
-        if (res?.workspace?.id) {
-          created = res.workspace;
-          await pushWorkspaceAppData(created.id, params.initialData, undefined);
-        }
-      } catch (err) {
-        // Re-throw explicit business/validation errors from the Cloud Function;
-        // fall back to direct creation only when the function endpoint is unavailable in local dev.
-        const msg = err instanceof Error ? err.message : "";
-        if (
-          msg.includes("30-day free trial terms") ||
-          msg.includes("invite-only") ||
-          msg.includes("Verify your email")
-        ) {
-          throw err;
-        }
+      // Business workspaces MUST be provisioned server-side (`functions/src/provisioning.ts`)
+      // so trial eligibility (`platform/trialRegistry`), pricing, and quotas cannot be bypassed.
+      // Never fall back to direct client Firestore creation for business mode (`firestore.rules` blocks it).
+      const res = await callCloudFunction<
+        Record<string, unknown>,
+        { workspace: WorkspaceDocument; alreadyUsedTrial?: boolean }
+      >("provisionBusinessWorkspace", {
+        name: params.initialData.profile?.name?.trim() || "My NZ Business",
+        businessType: params.initialData.profile?.businessType ?? "retail",
+        businessSize: params.businessSize ?? params.initialData.profile?.businessSize ?? "small",
+        regionCode: params.initialData.profile?.regionCode ?? "NZ",
+        baseCurrency: params.initialData.profile?.baseCurrency ?? "NZD",
+        planId: plan?.id,
+        billingInterval: params.billingInterval ?? "month",
+        billingEmail: params.billingEmail,
+        trialTermsAccepted: Boolean(params.trialTermsAccepted),
+        trialTermsVersion: TRIAL_TERMS_VERSION,
+        // Send initial onboarding settings so `functions/src/provisioning.ts` persists
+        // `meta/settings` server-side even when the workspace starts in `pending_payment`.
+        initialSettings: {
+          profile: params.initialData.profile ?? null,
+          accountsList: params.initialData.accountsList ?? [],
+          customCategories: params.initialData.customCategories ?? [],
+        },
+        initialProducts: (params.initialData.products ?? []).slice(0, 50),
+        initialFrequentPayments: (params.initialData.frequentPayments ?? []).slice(0, 30),
+      });
+      if (!res?.workspace?.id) {
+        throw new Error(
+          "Could not provision your business workspace. Please try again or contact support.",
+        );
       }
-    }
+      created = res.workspace;
 
-    if (!created) {
+      // Push any remaining operational records (e.g. demo sales/expenses) when writable immediately.
+      if (created.lifecycleStatus !== "pending_payment") {
+        await pushWorkspaceAppData(created.id, params.initialData, undefined);
+      }
+    } else {
       created = await createCloudWorkspace({
         ownerUid: auth.user.uid,
         ownerEmail: auth.user.email ?? "",
@@ -623,7 +688,12 @@ export const useWorkspace = defineStore("workspace", () => {
     return created;
   }
 
-  async function persistAppDataToCloud(nextData: AppData): Promise<void> {
+  // Persists incremental `AppData` diffs (or full subcollection replacements on backup restore)
+  // via `src/lib/workspace-cloud.ts`; guarded by `isWriteBlocked` to align with `firestore.rules`.
+  async function persistAppDataToCloud(
+    nextData: AppData,
+    options?: { fullReplace?: boolean },
+  ): Promise<void> {
     if (!auth.isAuthenticated || !activeWorkspace.value) return;
     if (isWriteBlocked.value) {
       throw new Error(writeBlockedReason.value || "Write access is blocked.");
@@ -632,6 +702,8 @@ export const useWorkspace = defineStore("workspace", () => {
       activeWorkspace.value.id,
       nextData,
       lastLoadedAppData.value ?? undefined,
+      undefined,
+      options,
     );
     lastLoadedAppData.value = nextData;
   }
@@ -655,9 +727,20 @@ export const useWorkspace = defineStore("workspace", () => {
     });
   }
 
+  function assertWorkspaceWritable(actionLabel: string): void {
+    if (auth.needsEmailVerification) {
+      throw new Error(`Verify your email address before ${actionLabel}.`);
+    }
+    if (isWriteBlocked.value) {
+      throw new Error(`Workspace is currently read-only or blocked; cannot ${actionLabel}.`);
+    }
+  }
+
+  // --- Team Invites, Member Roles & Notification Preferences ---
   // Team Management
   async function inviteMember(email: string, role: StoreRole) {
     if (!activeWorkspace.value) throw new Error("No active workspace.");
+    assertWorkspaceWritable("inviting team members");
     if (!canAddMember.value) {
       const limit = activeWorkspace.value.quotas?.maxUsers ?? 5;
       throw new Error(
@@ -696,6 +779,7 @@ export const useWorkspace = defineStore("workspace", () => {
 
   async function revokeInvite(inviteId: string) {
     if (!activeWorkspace.value) return;
+    assertWorkspaceWritable("revoking invites");
     await revokeWorkspaceInvite(activeWorkspace.value.id, inviteId);
     invites.value = invites.value.map((inv) =>
       inv.id === inviteId ? { ...inv, status: "revoked" } : inv,
@@ -739,6 +823,7 @@ export const useWorkspace = defineStore("workspace", () => {
 
   async function changeMemberRole(memberUid: string, role: StoreRole) {
     if (!activeWorkspace.value) return;
+    assertWorkspaceWritable("changing member roles");
     await updateWorkspaceMemberRole(activeWorkspace.value.id, memberUid, role);
     members.value = members.value.map((m) =>
       m.uid === memberUid ? { ...m, role, updatedAt: Date.now() } : m,
@@ -748,6 +833,7 @@ export const useWorkspace = defineStore("workspace", () => {
 
   async function removeMember(memberUid: string) {
     if (!activeWorkspace.value) return;
+    assertWorkspaceWritable("removing team members");
     await removeWorkspaceMember(activeWorkspace.value.id, memberUid);
     members.value = members.value.filter((m) => m.uid !== memberUid);
     await recordAudit("remove_member", "member", `Removed member ${memberUid}`, memberUid);
@@ -758,6 +844,7 @@ export const useWorkspace = defineStore("workspace", () => {
     billingEmail?: string,
   ) {
     if (!activeWorkspace.value) return;
+    assertWorkspaceWritable("updating notification settings");
     await updateWorkspaceNotificationPrefs(activeWorkspace.value.id, prefs, billingEmail);
     activeWorkspace.value = {
       ...activeWorkspace.value,
@@ -838,16 +925,45 @@ export const useWorkspace = defineStore("workspace", () => {
     );
   }
 
-  function exitImpersonation() {
-    if (impersonation.value) {
+  async function exitImpersonation() {
+    const exitingWorkspaceId = impersonation.value?.workspaceId;
+    if (exitingWorkspaceId) {
       void recordAudit(
         "backoffice_impersonate_exit",
         "workspace",
         "Platform Owner exited store session",
-        impersonation.value.workspaceId,
+        exitingWorkspaceId,
       );
     }
+    // Detach the client store listener and clear client-scoped state immediately so
+    // the Platform Owner cannot accidentally keep editing the client store after exiting.
     impersonation.value = null;
+    detachWorkspaceListener();
+    activeWorkspace.value = null;
+    lastLoadedAppData.value = null;
+    members.value = [];
+    invites.value = [];
+    invoices.value = [];
+    auditLogs.value = [];
+    currentMonthAiUsage.value = null;
+
+    // Restore the Platform Owner's own saved/default workspace if one exists.
+    const savedId =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem(ACTIVE_WORKSPACE_KEY)
+        : null;
+    const ownMemberships = userProfile.value?.memberships ?? {};
+    const restoreId =
+      (savedId && ownMemberships[savedId] && savedId !== exitingWorkspaceId ? savedId : null) ||
+      (userProfile.value?.defaultWorkspaceId &&
+      userProfile.value.defaultWorkspaceId !== exitingWorkspaceId
+        ? userProfile.value.defaultWorkspaceId
+        : null) ||
+      Object.keys(ownMemberships).find((id) => id !== exitingWorkspaceId) ||
+      null;
+    if (restoreId) {
+      await selectWorkspace(restoreId, { trackSwitching: false });
+    }
   }
 
   async function refreshActiveWorkspace(): Promise<WorkspaceDocument | null> {
@@ -868,6 +984,8 @@ export const useWorkspace = defineStore("workspace", () => {
   // Stripe Subscription Checkout & Customer Portal
   // =========================================================================
 
+  // Stripe checkout & portal callables live in `functions/src/stripe.ts`;
+  // webhook fulfillment updates `workspaces/{id}` and triggers `attachWorkspaceListener`.
   async function startStripeCheckout(params?: {
     planId?: string;
     interval?: BillingInterval;
@@ -912,6 +1030,10 @@ export const useWorkspace = defineStore("workspace", () => {
     return result.url;
   }
 
+  // =========================================================================
+  // Platform Owner Workspace Controls, Provisioning & Support
+  // =========================================================================
+
   async function adminUpdateWorkspace(
     workspaceId: string,
     patch: {
@@ -940,6 +1062,7 @@ export const useWorkspace = defineStore("workspace", () => {
       if (ws.id !== workspaceId) return ws;
       return {
         ...ws,
+        ...(patch.ownerUid ? { ownerUid: patch.ownerUid } : {}),
         ...(patch.mode ? { mode: patch.mode } : {}),
         ...(patch.businessSize ? { businessSize: patch.businessSize } : {}),
         ...(patch.lifecycleStatus ? { lifecycleStatus: patch.lifecycleStatus } : {}),
@@ -966,7 +1089,7 @@ export const useWorkspace = defineStore("workspace", () => {
     if (!ws) throw new Error("Workspace not found.");
     const baseMs = Math.max(Date.now(), ws.billing.trialEndsAt ?? Date.now());
     const nextTrialEndsAt = baseMs + extraDays * 24 * 60 * 60 * 1000;
-    const nextInvoiceDate = new Date(nextTrialEndsAt).toISOString().slice(0, 10);
+    const nextInvoiceDate = formatIsoDate(new Date(nextTrialEndsAt));
 
     await adminUpdateWorkspace(workspaceId, {
       lifecycleStatus: "trial",
@@ -979,11 +1102,17 @@ export const useWorkspace = defineStore("workspace", () => {
         overdueDays: 0,
       },
     });
-    await callCloudFunction("adminManageStripeSubscription", {
-      workspaceId,
-      action: "extend_trial",
-      trialEndTimestamp: nextTrialEndsAt,
-    }).catch(() => {});
+    try {
+      await callCloudFunction("adminManageStripeSubscription", {
+        workspaceId,
+        action: "extend_trial",
+        trialEndTimestamp: nextTrialEndsAt,
+      });
+    } catch (reason) {
+      error.value = `Workspace updated, but Stripe sync failed: ${
+        reason instanceof Error ? reason.message : "unknown error"
+      }`;
+    }
     await appendAuditLog({
       workspaceId,
       actorUid: auth.user.uid,
@@ -1010,10 +1139,16 @@ export const useWorkspace = defineStore("workspace", () => {
       allowExportWhileBlocked: params.allowExportWhileBlocked ?? true,
     });
     if (params.status === "paused") {
-      await callCloudFunction("adminManageStripeSubscription", {
-        workspaceId: params.workspaceId,
-        action: "pause",
-      }).catch(() => {});
+      try {
+        await callCloudFunction("adminManageStripeSubscription", {
+          workspaceId: params.workspaceId,
+          action: "pause",
+        });
+      } catch (reason) {
+        error.value = `Workspace paused locally, but Stripe pause failed: ${
+          reason instanceof Error ? reason.message : "unknown error"
+        }`;
+      }
     }
     await appendAuditLog({
       workspaceId: params.workspaceId,
@@ -1042,10 +1177,16 @@ export const useWorkspace = defineStore("workspace", () => {
       },
     });
     if (targetStatus === "active") {
-      await callCloudFunction("adminManageStripeSubscription", {
-        workspaceId,
-        action: "resume",
-      }).catch(() => {});
+      try {
+        await callCloudFunction("adminManageStripeSubscription", {
+          workspaceId,
+          action: "resume",
+        });
+      } catch (reason) {
+        error.value = `Workspace re-enabled locally, but Stripe resume failed: ${
+          reason instanceof Error ? reason.message : "unknown error"
+        }`;
+      }
     }
     await appendAuditLog({
       workspaceId,
@@ -1129,6 +1270,7 @@ export const useWorkspace = defineStore("workspace", () => {
     await updateWorkspaceMemberStatus(workspaceId, memberUid, status);
   }
 
+  // Provisioning & ownership transfer callables live in `functions/src/provisioning.ts`.
   async function adminCreateClientWorkspace(params: {
     name: string;
     ownerEmail: string;
@@ -1207,6 +1349,7 @@ export const useWorkspace = defineStore("workspace", () => {
         : []),
     ];
     const totalCents = lineItems.reduce((sum, item) => sum + item.totalCents, 0);
+    // NZ GST-inclusive component is 3/23 (15 / 115) of the gross invoice total.
     const gstCents = Math.round((totalCents * 15) / 115);
     const subtotalCents = totalCents - gstCents;
     const invoice: StoreInvoice = {
@@ -1334,6 +1477,8 @@ export const useWorkspace = defineStore("workspace", () => {
     platformConfig.value = { ...next, updatedAt: Date.now() };
   }
 
+  // Routes support submissions through `functions/src/billing.ts` (`submitSupportTicket`),
+  // falling back to a direct Firestore write if an authenticated user hits a transient function error.
   async function submitSupportRequest(input: {
     subject: string;
     category: SupportTicket["category"];
@@ -1350,18 +1495,19 @@ export const useWorkspace = defineStore("workspace", () => {
         category: input.category,
         message: input.message.trim(),
       });
-    } catch {
-      if (auth.isAuthenticated) {
-        await createSupportTicketDirect({
-          workspaceId: activeWorkspace.value?.id,
-          workspaceName: activeWorkspace.value?.name,
-          userUid: auth.user.uid,
-          userEmail: email,
-          subject: input.subject.trim(),
-          category: input.category,
-          message: input.message.trim(),
-        });
+    } catch (reason) {
+      if (!auth.isAuthenticated) {
+        throw reason;
       }
+      await createSupportTicketDirect({
+        workspaceId: activeWorkspace.value?.id,
+        workspaceName: activeWorkspace.value?.name,
+        userUid: auth.user.uid,
+        userEmail: email,
+        subject: input.subject.trim(),
+        category: input.category,
+        message: input.message.trim(),
+      });
     }
   }
 
@@ -1373,6 +1519,7 @@ export const useWorkspace = defineStore("workspace", () => {
     );
   }
 
+  // --- Reactive AI Context & Auth Lifecycle Watchers ---
   watch(
     () => [activeWorkspace.value, isManagedAiActive.value] as const,
     ([ws, managed]) => {
@@ -1399,6 +1546,8 @@ export const useWorkspace = defineStore("workspace", () => {
         detachWorkspaceListener();
         bootstrappedUid.value = null;
         switchingWorkspace.value = false;
+        loading.value = false;
+        error.value = "";
         userProfile.value = null;
         activeWorkspace.value = null;
         lastLoadedAppData.value = null;
@@ -1409,6 +1558,9 @@ export const useWorkspace = defineStore("workspace", () => {
         auditLogs.value = [];
         currentMonthAiUsage.value = null;
         impersonation.value = null;
+        allWorkspaces.value = [];
+        emailLogs.value = [];
+        supportTickets.value = [];
         void initPlatformConfig();
       }
     },

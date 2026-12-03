@@ -149,11 +149,17 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Animated weekly budget pacing card rendered in the right column of `ProductIntroLanding.vue`'s hero section.
+ * Steps through sample NZ expenses on a timer and tweens remaining budget, daily allowance, and AI advisor notes.
+ * Connects only to `useI18n` (`src/lib/i18n.ts`) and PrimeVue `ProgressBar` (no store mutations).
+ */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Sparkles } from "lucide-vue-next";
 import ProgressBar from "primevue/progressbar";
 import { useI18n } from "@/lib/i18n";
 
+// --- Types & Sample Preview Fixtures ---
 interface PreviewExpense {
   id: string;
   merchant: string;
@@ -258,6 +264,7 @@ const PREVIEW_EXPENSES: readonly PreviewExpense[] = [
   },
 ];
 
+// --- Local Animation State & Derived Metrics ---
 const { t } = useI18n();
 
 const loggedCount = ref(INITIAL_LOGGED_COUNT);
@@ -337,6 +344,7 @@ const aiInsightText = computed(() => {
   });
 });
 
+// --- RequestAnimationFrame Tweening & Preview Timer Loop ---
 // Smoothly tweened display numbers synced via requestAnimationFrame
 const displayedRemainingCents = ref(remainingCents.value);
 const displayedSpentCents = ref(spentCents.value);
@@ -380,6 +388,7 @@ function animateMetrics(
   const tick = (now: number) => {
     const elapsed = now - startTime;
     const rawProgress = Math.min(1, elapsed / TWEEN_DURATION_MS);
+    // Cubic ease-out for smooth number roll without overshooting.
     const eased = 1 - Math.pow(1 - rawProgress, 3);
 
     displayedRemainingCents.value = Math.round(

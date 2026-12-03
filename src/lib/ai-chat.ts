@@ -1,3 +1,13 @@
+/**
+ * Structured AI Spending & Business Advisor chat prompts, JSON output parser,
+ * and persona-calibrated query runner.
+ *
+ * Connected to:
+ * - Called by `src/stores/ai-chat.ts` (`/chat` advisor view).
+ * - Uses `isSpendingRelatedQuery` (`src/lib/spending-knowledge.ts`) as a pre-flight
+ *   scope guard and `generateAiText` (`src/lib/ai-provider.ts`) for model calls.
+ * - Covered by `tests/ai-chat.test.ts`.
+ */
 import {
   generateAiText,
   isAiConfigured,
@@ -152,12 +162,14 @@ export function parseAiChatStructuredResponse(
         ? (actionStr as AiChatActionItem["action"])
         : "optimize";
 
+      const rawSavings =
+        typeof item.estimatedSavingsNZD === "number"
+          ? item.estimatedSavingsNZD
+          : Number(item.estimatedSavingsNZD);
       return {
         action,
         target: typeof item.target === "string" && item.target.trim().length > 0 ? item.target : "Expense item",
-        estimatedSavingsNZD: typeof item.estimatedSavingsNZD === "number" && !Number.isNaN(item.estimatedSavingsNZD)
-          ? item.estimatedSavingsNZD
-          : Number(item.estimatedSavingsNZD) || 0,
+        estimatedSavingsNZD: Number.isFinite(rawSavings) ? rawSavings : 0,
         impact: typeof item.impact === "string" ? item.impact : "",
       };
     });
@@ -180,6 +192,12 @@ export function parseAiChatStructuredResponse(
       actionPlan: [],
     };
   }
+}
+
+function temperatureForBudgetMode(mode: AiChatBudgetMode): number {
+  if (mode === "low") return 0.1;
+  if (mode === "medium") return 0.2;
+  return 0.35;
 }
 
 export async function queryLocalFinancialChat(params: {
@@ -214,12 +232,12 @@ ${formattedHistory ? `[RECENT CONVERSATION]\n${formattedHistory}\n\n` : ""}[CURR
 User: ${params.userMessage}
 Advisor (JSON only):`;
 
-  const temperature = params.mode === "low" ? 0.1 : params.mode === "medium" ? 0.2 : 0.35;
+  const temperature = temperatureForBudgetMode(params.mode);
   const rawOutput = await generateAiText({
     systemPrompt,
     userPrompt,
     temperature,
-    maxTokens: 512,
+    maxTokens: 1024,
     jsonMode: true,
     signal: params.signal,
   });

@@ -352,6 +352,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * End-to-end encrypted (E2EE) multi-device sync manager for creating a sync
+ * database, sharing/copying the private pairing link, switching, or disconnecting.
+ *
+ * Connected to:
+ * - Rendered in `DataSettings.vue` (`/settings/data`).
+ * - Embeds `DatabaseConnectCard.vue`, builds private links via `src/lib/sync-link.ts`,
+ *   and drives `useExpenses` (`src/stores/expenses.ts`) / `src/lib/cloud.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import {
   ArrowLeftRight,

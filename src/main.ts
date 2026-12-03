@@ -1,3 +1,12 @@
+/**
+ * Application entry point: configures PrimeVue 5 (Aura dark theme + DrawerPreset),
+ * Pinia stores, Vue Router with mode/role/platform-owner navigation guards, and i18n.
+ *
+ * Connected to:
+ * - Mounts `src/App.vue` and routes to `src/views/*.vue` and `src/views/settings/*.vue`.
+ * - Enforces mode and RBAC route boundaries via `src/lib/modes.ts` and `src/lib/saas-types.ts`.
+ * - Reads workspace/auth state from `src/stores/workspace.ts` and `src/stores/expenses.ts`.
+ */
 import { createApp } from "vue";
 import { createPinia, getActivePinia } from "pinia";
 import { createRouter, createWebHashHistory } from "vue-router";
@@ -36,6 +45,8 @@ import { definePreset } from "@primeuix/themes";
 import Aura from "@primeuix/themes/aura";
 import { DrawerPreset } from "@/theme";
 
+// --- PrimeVue Theme Configuration ---
+// Permanent dark theme preset paired with `index.html` (`class="p-dark"`).
 const ExpensesTheme = definePreset(Aura, {
   ...DrawerPreset,
   semantic: {
@@ -46,6 +57,7 @@ const ExpensesTheme = definePreset(Aura, {
   },
 });
 
+// --- Router Definition & Route Metadata ---
 export const router = createRouter({
   history: createWebHashHistory(),
   scrollBehavior() {
@@ -150,6 +162,9 @@ export const router = createRouter({
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 });
+// --- Navigation Guards (Platform Owner -> Role -> Mode) ---
+// Guard chain mirrors `src/App.vue`'s reactive route watcher so direct hash URLs
+// and in-app mode switches obey the exact same access rules.
 router.beforeEach((to) => {
   const normalizedPath = normalizeRoutePath(to.path);
   const pinia = getActivePinia();
@@ -160,9 +175,11 @@ router.beforeEach((to) => {
     if (workspace.isResolvingWorkspace) {
       return true;
     }
+    // 1. Platform Owner gate (`/admin` requiresPlatformOwner).
     if (normalizedPath === "/admin") {
       return workspace.isPlatformOwner ? true : { path: "/" };
     }
+    // 2. Store RBAC role check (e.g., staff cannot open `/reports` or `/settings/billing`).
     if (
       workspace.activeWorkspace &&
       !canAccessRouteForRole(
@@ -173,6 +190,7 @@ router.beforeEach((to) => {
     ) {
       return { path: "/" };
     }
+    // 3. Mode gate (e.g., `/plan` is Personal-only, `/sales` and `/settings/billing` are Business-only).
     const expenses = useExpenses(pinia);
     const activeMode = workspace.activeWorkspace?.mode ?? expenses.mode;
     if (!isRouteAllowedInMode(normalizedPath, activeMode)) {
@@ -180,6 +198,8 @@ router.beforeEach((to) => {
     }
     return true;
   }
+  // Pre-Pinia initial navigation fallback: allow `/admin` to resolve after store hydration,
+  // and check localStorage profile mode for all other routes.
   if (normalizedPath === "/admin") {
     return true;
   }
@@ -196,19 +216,22 @@ router.beforeEach((to) => {
   return true;
 });
 
+// --- Post-Navigation Title & Scroll Reset ---
 router.afterEach((to) => {
   document.title = `${to.meta.title} · Expenses`;
   if (typeof window !== "undefined") {
     window.scrollTo(0, 0);
   }
   if (typeof document !== "undefined") {
-    const workspace = document.querySelector(".workspace");
+    const workspace = document.querySelector(".workspace-scroll, .workspace");
     if (workspace) {
       workspace.scrollTop = 0;
       workspace.scrollLeft = 0;
     }
   }
 });
+
+// --- Vue App Bootstrap ---
 const app = createApp(App);
 
 app.use(PrimeVue, {

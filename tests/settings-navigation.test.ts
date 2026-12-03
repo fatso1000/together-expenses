@@ -1,3 +1,8 @@
+/**
+ * Source-text routing and navigation tests for `src/App.vue`, `src/main.ts`, `src/lib/modes.ts`,
+ * `src/views/Settings.vue`, `src/views/settings/*.vue`, and `src/locales/{en,es}.json`.
+ * Guards sidebar settings links, `/settings/*` selector suppression, route definitions, and locale keys.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

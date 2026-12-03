@@ -1,3 +1,12 @@
+/**
+ * Core financial, date, currency, period-bucketing, and CSV export utilities
+ * shared across Personal and Business modes.
+ *
+ * Connected to:
+ * - Consumed by `src/stores/expenses.ts`, `src/lib/finance-personal.ts`, `src/lib/finance-business.ts`,
+ *   `src/lib/workspace-cloud.ts`, `src/lib/demo-data.ts`, and reporting views.
+ * - Uses types from `src/lib/types.ts`.
+ */
 import type {
   Expense,
   Category,
@@ -12,27 +21,43 @@ import type {
 } from "@/lib/types";
 import { categories } from "@/lib/types";
 
+// Matches positive decimal currency strings with up to 7 integer digits and 2 decimals.
+const MONEY_INPUT_RE = /^\d{1,7}(\.\d{1,2})?$/;
+
+// Matches explicit zero amounts such as "0", "0.00", "+0", or "-0.0".
+const ZERO_MONEY_RE = /^[+-]?0(?:\.0{1,2})?$/;
+
+// Matches leading spreadsheet formula characters (=, +, -, @, tab, CR) to prevent CSV injection.
+const CSV_FORMULA_PREFIX_RE = /^[\s]*[=+@\-\t\r]/;
+
+/**
+ * Returns today's calendar date in local device time as YYYY-MM-DD (never UTC).
+ */
 export function today(): string {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 /**
- * Parses a YYYY-MM-DD string into a local Date at midnight, or null if invalid/empty.
+ * Parses a strict YYYY-MM-DD string into a local Date at midnight, or null if invalid/empty.
+ * Rejects calendar rollover (e.g. "2026-02-31") by verifying year/month/day round-trip.
  */
 export function parseIsoDate(value: string | undefined | null): Date | null {
-  if (!value) return null;
-  const parts = value.split("-").map(Number);
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
   if (
-    parts.length < 3 ||
-    Number.isNaN(parts[0]) ||
-    Number.isNaN(parts[1]) ||
-    Number.isNaN(parts[2])
+    Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
   ) {
     return null;
   }
-  const date = new Date(parts[0], parts[1] - 1, parts[2]);
-  return Number.isNaN(date.getTime()) ? null : date;
+  return date;
 }
 
 /**
@@ -48,20 +73,25 @@ export function formatIsoDate(value: Date | null | undefined): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Parses a user-entered positive dollar amount string into integer cents.
+ */
 export function parseMoney(value: string): number {
   const normalized = value.trim();
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(normalized))
+  if (!MONEY_INPUT_RE.test(normalized)) {
     throw new Error("Enter an amount with up to two decimal places.");
+  }
   const [whole, fraction = ""] = normalized.split(".");
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-  if (cents <= 0 || cents > 999999999)
+  if (cents <= 0 || cents > 999999999) {
     throw new Error("Enter an amount greater than zero and below 10 million.");
+  }
   return cents;
 }
 
 export function parseOptionalMoney(value: string): number {
   const normalized = value.trim();
-  if (!normalized || /^[+-]?0(?:\.0{1,2})?$/.test(normalized)) return 0;
+  if (!normalized || ZERO_MONEY_RE.test(normalized)) return 0;
   return parseMoney(normalized);
 }
 
@@ -103,24 +133,42 @@ export function categoryTotals(
     .sort((a, b) => b.amount - a.amount);
 }
 
+function parseYearMonth(month: string): [number, number] | null {
+  if (!/^\d{4}-\d{2}$/.test(month)) return null;
+  const [year, monthNum] = month.split("-").map(Number);
+  if (!Number.isInteger(year) || !Number.isInteger(monthNum) || monthNum < 1 || monthNum > 12) {
+    return null;
+  }
+  return [year, monthNum];
+}
+
 export function previousMonth(month: string): string {
-  const [year, number] = month.split("-").map(Number);
-  const date = new Date(year, number - 2, 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  const parsed = parseYearMonth(month) ?? parseYearMonth(today().slice(0, 7))!;
+  const [year, monthNumber] = parsed;
+  // monthNumber is 1-based; JS Date months are 0-based, so (monthNumber - 2) steps back one month.
+  const date = new Date(year, monthNumber - 2, 1);
+  const outYear = date.getFullYear();
+  const outMonth = String(date.getMonth() + 1).padStart(2, "0");
+  return `${outYear}-${outMonth}`;
 }
 
 export function nextMonth(month: string): string {
-  const [year, number] = month.split("-").map(Number);
-  const date = new Date(year, number, 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  const parsed = parseYearMonth(month) ?? parseYearMonth(today().slice(0, 7))!;
+  const [year, monthNumber] = parsed;
+  // monthNumber is 1-based, so passing it directly to 0-based Date selects the following month.
+  const date = new Date(year, monthNumber, 1);
+  const outYear = date.getFullYear();
+  const outMonth = String(date.getMonth() + 1).padStart(2, "0");
+  return `${outYear}-${outMonth}`;
 }
 
 export function getMonthRange(month: string): { start: string; end: string } {
-  const [year, monthNum] = month.split("-").map(Number);
-  if (!year || !monthNum) {
+  const parsed = parseYearMonth(month);
+  if (!parsed) {
     const fallback = today().slice(0, 7);
     return getMonthRange(fallback);
   }
+  const [year, monthNum] = parsed;
   const lastDay = new Date(year, monthNum, 0).getDate();
   const mm = String(monthNum).padStart(2, "0");
   return {
@@ -317,8 +365,12 @@ export function buildPeriodBuckets(
   }
 
   const totalDays = daysBetweenInclusive(rangeStart, rangeEnd);
-  const granularity: "day" | "week" | "month" =
-    totalDays <= 35 ? "day" : totalDays <= 130 ? "week" : "month";
+  let granularity: "day" | "week" | "month" = "month";
+  if (totalDays <= 35) {
+    granularity = "day";
+  } else if (totalDays <= 130) {
+    granularity = "week";
+  }
 
   const bucketKeyForDate = (isoDate: string): string => {
     if (granularity === "day") return isoDate;
@@ -456,34 +508,39 @@ export function nextDateAfterFrequency(
       date.setDate(0);
     }
   } else if (frequency === "yearly") {
+    const originalMonth = date.getMonth();
     date.setFullYear(date.getFullYear() + 1);
+    // Clamp leap-day (Feb 29 -> Mar 1 in non-leap year) back to Feb 28.
+    if (date.getMonth() !== originalMonth) {
+      date.setDate(0);
+    }
   }
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return formatIsoDate(date);
 }
 
 export function getWeekStart(
   dateStr?: string,
   payDayOfWeek: DayOfWeek = 1,
 ): string {
-  const base =
-    dateStr && !isNaN(new Date(`${dateStr}T12:00:00`).getTime())
-      ? dateStr
-      : today();
+  const hasValidBase =
+    Boolean(dateStr) && !isNaN(new Date(`${dateStr}T12:00:00`).getTime());
+  const base = hasValidBase && dateStr ? dateStr : today();
+  // Anchor at local noon so DST transitions never shift the calendar date.
   const date = new Date(`${base}T12:00:00`);
   const currentDay = date.getDay();
   const diff = (currentDay - payDayOfWeek + 7) % 7;
   date.setDate(date.getDate() - diff);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return formatIsoDate(date);
 }
 
 export function getWeekEnd(weekStartStr: string): string {
-  const base =
-    weekStartStr && !isNaN(new Date(`${weekStartStr}T12:00:00`).getTime())
-      ? weekStartStr
-      : today();
+  const hasValidBase =
+    Boolean(weekStartStr) &&
+    !isNaN(new Date(`${weekStartStr}T12:00:00`).getTime());
+  const base = hasValidBase ? weekStartStr : today();
   const end = new Date(`${base}T12:00:00`);
   end.setDate(end.getDate() + 6);
-  return `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`;
+  return formatIsoDate(end);
 }
 
 export function getWeekDays(weekStartStr: string): Array<{
@@ -492,10 +549,10 @@ export function getWeekDays(weekStartStr: string): Array<{
   shortLabel: string;
   longLabel: string;
 }> {
-  const base =
-    weekStartStr && !isNaN(new Date(`${weekStartStr}T12:00:00`).getTime())
-      ? weekStartStr
-      : today();
+  const hasValidBase =
+    Boolean(weekStartStr) &&
+    !isNaN(new Date(`${weekStartStr}T12:00:00`).getTime());
+  const base = hasValidBase ? weekStartStr : today();
   const start = new Date(`${base}T12:00:00`);
   const shortNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const longNames = [
@@ -512,9 +569,8 @@ export function getWeekDays(weekStartStr: string): Array<{
     const current = new Date(start);
     current.setDate(start.getDate() + i);
     const dayIndex = current.getDay();
-    const date = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, "0")}-${String(current.getDate()).padStart(2, "0")}`;
     return {
-      date,
+      date: formatIsoDate(current),
       dayIndex,
       shortLabel: shortNames[dayIndex],
       longLabel: longNames[dayIndex],
@@ -661,8 +717,12 @@ export function calculateCategoryBudgetStatus(
     );
     const percent = item.amount > 0 ? (spent / item.amount) * 100 : 0;
     const remaining = Math.max(0, item.amount - spent);
-    const status: "under" | "near" | "over" =
-      percent >= 100 ? "over" : percent >= 80 ? "near" : "under";
+    let status: "under" | "near" | "over" = "under";
+    if (percent >= 100) {
+      status = "over";
+    } else if (percent >= 80) {
+      status = "near";
+    }
 
     return {
       category: item.category,
@@ -678,7 +738,7 @@ export function calculateCategoryBudgetStatus(
 export function csv(expenses: Expense[]): string {
   function cell(value: string): string {
     // Spreadsheet applications can execute cells starting with formula characters.
-    const safe = /^[\s]*[=+@\-\t\r]/.test(value) ? `'${value}` : value;
+    const safe = CSV_FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
     return `"${safe.replaceAll('"', '""')}"`;
   }
   const rows = [
@@ -740,7 +800,7 @@ export function downloadFile(
 
 export function signedMoney(value: string): number {
   const normalized = value.trim();
-  if (!normalized || /^[+-]?0(?:\.0{1,2})?$/.test(normalized)) return 0;
+  if (!normalized || ZERO_MONEY_RE.test(normalized)) return 0;
   const negative = normalized.startsWith("-");
   const absolute = normalized.replace(/^[+-]/, "");
   return (negative ? -1 : 1) * parseMoney(absolute);

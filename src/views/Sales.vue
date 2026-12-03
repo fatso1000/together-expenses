@@ -190,36 +190,35 @@
 
             <div class="flex items-center gap-1">
               <Button
-                v-if="sale.status === 'pending'"
+                v-if="sale.status === 'pending' && canWriteSales"
                 type="button"
                 severity="success"
                 variant="outlined"
                 size="small"
                 class="text-xs!"
-                @click="store.markSalePaid(sale.id)"
+                :disabled="busySaleId === sale.id"
+                @click="handleMarkSalePaid(sale.id)"
               >
                 <CheckCircle2 :size="14" />
                 <span>{{ t("business.sales.markPaid") }}</span>
               </Button>
-              <a
+              <Button
+                as="a"
                 :href="whatsappReceiptUrl(sale)"
                 target="_blank"
                 rel="noopener noreferrer"
+                variant="text"
+                severity="secondary"
+                size="small"
+                rounded
                 class="no-underline"
+                :aria-label="t('business.sales.shareReceipt')"
+                :title="t('business.sales.shareReceipt')"
               >
-                <Button
-                  type="button"
-                  variant="text"
-                  severity="secondary"
-                  size="small"
-                  rounded
-                  :aria-label="t('business.sales.shareReceipt')"
-                  :title="t('business.sales.shareReceipt')"
-                >
-                  <Share2 :size="15" />
-                </Button>
-              </a>
+                <Share2 :size="15" />
+              </Button>
               <Button
+                v-if="canWriteSales"
                 type="button"
                 variant="text"
                 severity="secondary"
@@ -232,14 +231,16 @@
                 <Pencil :size="15" />
               </Button>
               <Button
+                v-if="canDeleteSales"
                 type="button"
                 variant="text"
                 severity="danger"
                 size="small"
                 rounded
+                :disabled="busySaleId === sale.id"
                 :aria-label="t('common.delete')"
                 :title="t('common.delete')"
-                @click="store.removeSale(sale.id)"
+                @click="confirmRemoveSale(sale)"
               >
                 <Trash2 :size="15" />
               </Button>
@@ -295,6 +296,13 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Business Sales & Cash-Up view (`/sales`): tracks daily/monthly sales, unpaid receivables,
+ * WhatsApp NZ GST tax receipts, and daily till-close history.
+ *
+ * Connected to:
+ * - Reads/mutates `sales`, `unpaidSales`, `dailyCloses`, and opens `SaleForm` / `DailyCloseDrawer` via `src/stores/expenses.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import {
   BadgeDollarSign,
@@ -312,14 +320,65 @@ import IconField from "primevue/iconfield";
 import InputIcon from "primevue/inputicon";
 import InputText from "primevue/inputtext";
 import Tag from "primevue/tag";
-import { useExpenses } from "@/stores/expenses";
+import { useConfirm } from "primevue/useconfirm";
+import { friendlyError, useExpenses } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { money } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
 import type { SaleEntry } from "@/lib/types";
 
 const store = useExpenses();
+const workspace = useWorkspace();
+const confirm = useConfirm();
 const { t } = useI18n();
+const busySaleId = shallowRef<string | null>(null);
 
+const canWriteSales = computed(
+  () =>
+    !workspace.isWriteBlocked &&
+    (!workspace.activeWorkspace || workspace.can("write_sales")),
+);
+const canDeleteSales = computed(
+  () =>
+    !workspace.isWriteBlocked &&
+    (!workspace.activeWorkspace || workspace.can("delete_records")),
+);
+
+async function handleMarkSalePaid(saleId: string) {
+  if (busySaleId.value) return;
+  busySaleId.value = saleId;
+  try {
+    await store.markSalePaid(saleId);
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  } finally {
+    busySaleId.value = null;
+  }
+}
+
+function confirmRemoveSale(sale: SaleEntry) {
+  if (busySaleId.value || !canDeleteSales.value) return;
+  confirm.require({
+    header: t("common.delete"),
+    message: `${t("common.delete")} ${sale.customerName || sale.category} (${money(sale.amount, store.profile.baseCurrency || "NZD")})?`,
+    acceptLabel: t("common.delete"),
+    rejectLabel: t("common.cancel"),
+    acceptProps: { severity: "danger" },
+    rejectProps: { severity: "secondary", variant: "outlined" },
+    accept: async () => {
+      busySaleId.value = sale.id;
+      try {
+        await store.removeSale(sale.id);
+      } catch (reason) {
+        store.error = friendlyError(reason);
+      } finally {
+        busySaleId.value = null;
+      }
+    },
+  });
+}
+
+// --- Filters & Unpaid Totals ---
 const statusFilter = shallowRef<"month" | "all" | "pending" | "paid">("month");
 const searchQuery = shallowRef("");
 
@@ -334,15 +393,21 @@ const totalUnpaidCents = computed(() =>
   store.unpaidSales.reduce((sum, s) => sum + s.amount, 0),
 );
 
+function salesForSelectedStatus(): SaleEntry[] {
+  if (statusFilter.value === "month") {
+    return store.monthSales;
+  }
+  if (statusFilter.value === "pending") {
+    return store.unpaidSales;
+  }
+  if (statusFilter.value === "paid") {
+    return store.sales.filter((s) => s.status === "paid");
+  }
+  return store.sales;
+}
+
 const filteredSales = computed(() => {
-  let list =
-    statusFilter.value === "month"
-      ? store.monthSales
-      : statusFilter.value === "pending"
-        ? store.unpaidSales
-        : statusFilter.value === "paid"
-          ? store.sales.filter((s) => s.status === "paid")
-          : store.sales;
+  let list = salesForSelectedStatus();
 
   const q = searchQuery.value.trim().toLowerCase();
   if (q) {
@@ -357,6 +422,7 @@ const filteredSales = computed(() => {
   return list;
 });
 
+// --- WhatsApp Tax Receipt Builder ---
 function whatsappReceiptUrl(sale: SaleEntry): string {
   const shopName = store.profile.name || "Shop Receipt";
   const lines = [
@@ -369,7 +435,9 @@ function whatsappReceiptUrl(sale: SaleEntry): string {
         )
       : [`• ${sale.category}`]),
     `Total: ${money(sale.amount, "NZD")} (${sale.status === "paid" ? "PAID" : "DUE"})`,
-    sale.gstAmount ? `Includes 15% NZ GST: ${money(sale.gstAmount, "NZD")}` : "",
+    sale.gstAmount
+      ? `Includes ${store.profile.gstRatePercent ?? 15}% NZ GST: ${money(sale.gstAmount, "NZD")}`
+      : "",
     "Thank you for supporting local!",
   ].filter(Boolean);
   return `https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`;

@@ -162,6 +162,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal onboarding step 2: configures either structured per-category weekly limits or a single overall weekly limit.
+ * Rendered by `OnboardingFlow.vue` when `setup.currentStepId === "budget"`.
+ * Connects to `useOnboardingSetup.ts`, `useExpenses` (`displayMoney`, `categoryDefinitions`), and `src/lib/category-style.ts`.
+ */
 import { computed } from "vue";
 import { Plus, Target, Trash2 } from "lucide-vue-next";
 import Button from "primevue/button";

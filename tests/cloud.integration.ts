@@ -1,3 +1,8 @@
+/**
+ * Integration test for `src/lib/cloud.ts`, `src/lib/encryption.ts`, and `firestore.rules`.
+ * Exercises two-device E2EE record sync against Firestore emulator (or live when `LIVE_SYNC_TEST=1`),
+ * verifying ciphertext opacity, independent merge convergence, revision conflict rejection, and rule denials.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { initializeApp, deleteApp } from "firebase/app";
@@ -76,6 +81,7 @@ test("two devices share encrypted records, preserve independent edits and reject
     await a.save({ ...stateA, expenses: [expense] });
     await eventually(() => stateB.expenses.length === 1);
     assert.equal(stateB.expenses[0].amount, 500);
+    // Verify ciphertext in Firestore contains no plaintext merchant names
     const snapshots = await getDocs(
       collection(dbA, "privateDatabases", await databaseId(key), "records"),
     );
@@ -93,6 +99,7 @@ test("two devices share encrypted records, preserve independent edits and reject
     await eventually(
       () => stateA.weeklyLimit === 10000 && stateB.expenses[0].amount === 600,
     );
+    // Concurrent writes to the same record must reject one stale revision (`cloud.ts` CAS)
     const editA = structuredClone(stateA);
     const editB = structuredClone(stateB);
     editA.expenses[0].amount = 700;
@@ -102,6 +109,7 @@ test("two devices share encrypted records, preserve independent edits and reject
       results.filter((result) => result.status === "rejected").length,
       1,
     );
+    // Firestore rules must block unauthenticated collection scans and unencrypted/invalid writes
     await assert.rejects(() => getDocs(collection(dbA, "privateDatabases")));
     await assert.rejects(() =>
       setDoc(doc(dbA, "privateDatabases", "public", "records", "x"), {

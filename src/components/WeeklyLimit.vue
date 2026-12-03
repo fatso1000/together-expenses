@@ -478,7 +478,7 @@
                   />
 
                   <InputText
-                    :modelValue="(row.amount / 100).toFixed(2)"
+                    v-model="row.amountText"
                     inputmode="decimal"
                     placeholder="0.00"
                     fluid
@@ -582,6 +582,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Personal weekly spending limit gauge, structured per-category budget cards,
+ * and configuration drawer for weekly salary, payday, and category limits.
+ *
+ * Connected to:
+ * - Rendered on `Dashboard.vue` (Personal mode).
+ * - Persists salary and limits via `useExpenses().saveWeeklyBudgetAndSalary` (`src/stores/expenses.ts`).
+ * - Uses `src/lib/category-style.ts` and `CategoryIcon.vue` for category card tinting.
+ */
 import { computed, shallowRef, ref } from "vue";
 import {
   Target,
@@ -627,6 +636,8 @@ import CategoryIcon from "@/components/CategoryIcon.vue";
 
 const store = useExpenses();
 const confirm = useConfirm();
+
+// --- Budget Form State & Options ---
 const editing = shallowRef(false);
 const editMode = shallowRef<"structured" | "quick">("structured");
 const budgetModeOptions = computed(() => [
@@ -653,7 +664,11 @@ const visibleCategoryBudgets = computed(() => {
   return store.categoryBudgetProgress.slice(0, 4);
 });
 
-const localCategoryLimits = ref<CategoryLimit[]>([]);
+interface EditableCategoryLimit extends CategoryLimit {
+  amountText: string;
+}
+
+const localCategoryLimits = ref<EditableCategoryLimit[]>([]);
 
 const dayOptions = computed(() => [
   { value: 1 as DayOfWeek, label: t("days.1") },
@@ -684,6 +699,7 @@ const selectedPayDate = computed<Date | null>({
   },
 });
 
+// --- Weekly Progress & Pacing Metrics ---
 const progress = computed(() =>
   store.weeklyLimit
     ? Math.round((store.weekTotal / store.weeklyLimit) * 100)
@@ -729,15 +745,18 @@ const structuredTotal = computed(() =>
   localCategoryLimits.value.reduce((acc, l) => acc + l.amount, 0),
 );
 
-function onLimitAmountChange(row: CategoryLimit, value: string | undefined) {
+// --- Budget Drawer Actions ---
+function onLimitAmountChange(row: EditableCategoryLimit, value: string | undefined) {
+  row.amountText = value ?? "";
   try {
-    row.amount = parseOptionalMoney(value ?? "0");
+    row.amount = parseOptionalMoney(row.amountText);
   } catch {
-    // Wait for valid decimal input
+    // Allow partial typing (e.g. "12."); strict validation runs on save.
   }
 }
 
 function openEdit() {
+  error.value = "";
   amount.value = store.weeklyLimit ? (store.weeklyLimit / 100).toFixed(2) : "";
   salaryAmount.value = weeklySalary.value
     ? (weeklySalary.value / 100).toFixed(2)
@@ -746,14 +765,19 @@ function openEdit() {
   payDate.value = store.salary.payDate ?? "";
 
   if (store.categoryLimits.length) {
-    localCategoryLimits.value = store.categoryLimits.map((l) => ({ ...l }));
+    editMode.value = "structured";
+    localCategoryLimits.value = store.categoryLimits.map((l) => ({
+      ...l,
+      amountText: (l.amount / 100).toFixed(2),
+    }));
   } else {
+    editMode.value = store.weeklyLimit > 0 ? "quick" : "structured";
     localCategoryLimits.value = [
-      { category: "Rent", amount: 35000 },
-      { category: "Groceries", amount: 15000 },
-      { category: "Bills", amount: 8000 },
-      { category: "Shopping", amount: 7000 },
-      { category: "Other", amount: 5000 },
+      { category: "Rent", amount: 35000, amountText: "350.00" },
+      { category: "Groceries", amount: 15000, amountText: "150.00" },
+      { category: "Bills", amount: 8000, amountText: "80.00" },
+      { category: "Shopping", amount: 7000, amountText: "70.00" },
+      { category: "Other", amount: 5000, amountText: "50.00" },
     ];
   }
   editing.value = true;
@@ -767,7 +791,7 @@ function addCategoryRow() {
       ),
   );
   const nextCat = availableCats[0] ?? "Other";
-  localCategoryLimits.value.push({ category: nextCat, amount: 5000 });
+  localCategoryLimits.value.push({ category: nextCat, amount: 5000, amountText: "50.00" });
 }
 
 function removeCategoryRow(index: number) {
@@ -775,6 +799,7 @@ function removeCategoryRow(index: number) {
 }
 
 async function saveBudget() {
+  if (busy.value) return;
   busy.value = true;
   error.value = "";
   try {
@@ -786,14 +811,19 @@ async function saveBudget() {
       const validLimits: CategoryLimit[] = [];
       for (const lim of localCategoryLimits.value) {
         if (!lim.category.trim()) continue;
-        if (lim.amount > 0) {
+        const parsedAmount = parseOptionalMoney(lim.amountText);
+        lim.amount = parsedAmount;
+        if (parsedAmount > 0) {
           validLimits.push({
             category: lim.category.trim(),
-            amount: lim.amount,
+            amount: parsedAmount,
           });
         }
       }
       const sum = validLimits.reduce((acc, l) => acc + l.amount, 0);
+      if (sum <= 0) {
+        throw new Error("Add at least one category limit greater than zero.");
+      }
       await store.saveWeeklyBudgetAndSalary(
         salCents,
         sum,
@@ -803,10 +833,11 @@ async function saveBudget() {
       );
     } else {
       const totalCents = parseMoney(amount.value);
+      // Clear stale per-category limits when switching to a single quick weekly limit.
       await store.saveWeeklyBudgetAndSalary(
         salCents,
         totalCents,
-        undefined,
+        [],
         payDayOfWeek.value,
         payDate.value.trim() || undefined,
       );

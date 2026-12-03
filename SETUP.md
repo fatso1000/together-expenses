@@ -52,7 +52,7 @@ Camera comparison shows the current OCR result over the live preview. Put one sh
 
 - **Frontend Hosting:** **Cloudflare Pages** ($0/month, unlimited bandwidth, commercial use allowed). Build command: `pnpm build`, output directory: `dist`. Security headers are already configured in `public/_headers`.
 - **Auth & Free Email Confirmation:** **Firebase Authentication** ($0/month up to 50,000 MAU). Enable **Email/Password** and **Google** in Firebase Console → Authentication → Sign-in method, and add your Cloudflare Pages / custom domain to Authorized domains.
-- **Database:** **Cloud Firestore** with IndexedDB multi-tab offline persistence (`persistentLocalCache`) and pre-computed `monthlyAggregates/{YYYY-MM}` rollups. Fits ~40–50 small shops inside the free tier before pay-as-you-go kicks in.
+- **Database:** **Cloud Firestore** with IndexedDB multi-tab offline persistence (`persistentLocalCache`). Cloud Functions also maintain `monthlyAggregates/{YYYY-MM}` server-side rollup documents on sale/expense writes (reserved for future high-volume reporting). Fits ~40–50 small shops inside the free tier before pay-as-you-go kicks in.
 - **Backend API & Billing Cron:** **Firebase Cloud Functions v2** (`functions/`, region `australia-southeast1`, Node 22) on the Blaze plan (includes 2M free invocations/month).
 - **Store Transactional Emails:** **Resend** free tier (3,000 emails/month; upgrade to Pro or swap to Brevo's 9,000/month free tier as you grow).
 
@@ -75,12 +75,15 @@ VITE_SUPPORT_EMAIL=support@yourdomain.co.nz
 # 1. Deploy multi-tenant security rules & composite indexes
 firebase deploy --only firestore:rules,firestore:indexes --project expenses-tracker-fec08
 
-# 2. Configure server-side secrets (never stored in browser bundles)
+# 2. Configure server-side secrets / environment variables (never stored in browser bundles)
+# Resend is bound via Firebase Secret Manager:
 firebase functions:secrets:set RESEND_API_KEY --project expenses-tracker-fec08
-firebase functions:secrets:set OWNER_GEMINI_API_KEY --project expenses-tracker-fec08
-# Optional if using OpenAI or Claude for owner-funded Managed AI:
-firebase functions:secrets:set OWNER_OPENAI_API_KEY --project expenses-tracker-fec08
-firebase functions:secrets:set OWNER_CLAUDE_API_KEY --project expenses-tracker-fec08
+
+# Optional Managed AI keys (read from functions/.env or Cloud Run env vars by managed-ai.ts;
+# keep functions/.env out of Git):
+#   OWNER_GEMINI_API_KEY=...
+#   OWNER_OPENAI_API_KEY=...
+#   OWNER_CLAUDE_API_KEY=...
 
 # 3. Install & deploy Functions v2 (email dispatcher, billing cron, Managed AI proxy, monthly rollups)
 cd functions && npm install && cd ..

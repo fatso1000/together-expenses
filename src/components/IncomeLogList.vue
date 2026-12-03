@@ -83,6 +83,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Renders chronological income entries and legacy savings deposits with inline
+ * edit triggers and delete confirmation.
+ *
+ * Connected to:
+ * - Rendered inside `PlanView.vue` and the deposits drawer in `AccountsOverview.vue`.
+ * - Delegates edits and deletions to `useExpenses` (`src/stores/expenses.ts`).
+ */
 import { shallowRef } from "vue";
 import { Pencil, Trash2, TrendingUp } from "lucide-vue-next";
 import Button from "primevue/button";

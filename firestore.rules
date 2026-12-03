@@ -1,6 +1,14 @@
 rules_version = '2';
+
+// Multi-tenant Firestore security rules for Personal Money & NZ Business Workspaces.
+// Enforces role-based workspace access (`store_owner`, `store_admin`, `manager`, `staff`),
+// server-controlled lifecycle locks, and Platform Owner admin collections.
+// Connected to `src/lib/workspace-cloud.ts`, `src/lib/cloud.ts`, and `functions/src/*`.
 service cloud.firestore {
   match /databases/{database}/documents {
+    // =========================================================================
+    // Helper Predicates (Auth, Role & Lifecycle Gates)
+    // =========================================================================
     function isSignedIn() {
       return request.auth != null;
     }
@@ -9,6 +17,7 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // Custom claims set server-side for the Platform Owner backoffice (`src/stores/workspace.ts`).
     function isPlatformOwner() {
       return isSignedIn()
         && (request.auth.token.platformOwner == true
@@ -38,6 +47,8 @@ service cloud.firestore {
         && memberRole(workspaceId) in ['store_owner', 'store_admin'];
     }
 
+    // Must stay aligned with `isWorkspaceWriteBlocked` in `src/lib/saas-types.ts`:
+    // rejects ledger mutations while `lifecycleStatus` is blocked or unpaid.
     function canWriteLedger(workspaceId) {
       return isVerified()
         && isActiveMember(workspaceId)
@@ -47,21 +58,43 @@ service cloud.firestore {
 
     // =========================================================================
     // Users Directory
+    // Connected to: `src/lib/workspace-cloud.ts` (upsertUserProfile, acceptWorkspaceInvite)
+    // and `functions/src/provisioning.ts` (hasUsedBusinessTrial, firstTrialWorkspaceId).
     // =========================================================================
     match /users/{uid} {
       allow read: if isPlatformOwner() || (isSignedIn() && request.auth.uid == uid);
       allow create: if isSignedIn()
         && request.auth.uid == uid
-        && (!('platformRole' in request.resource.data) || request.resource.data.platformRole == 'user' || isPlatformOwner());
+        && (!('platformRole' in request.resource.data) || request.resource.data.platformRole == 'user' || isPlatformOwner())
+        && (isPlatformOwner() || !request.resource.data.keys().hasAny(['hasUsedBusinessTrial', 'firstTrialWorkspaceId']));
       allow update: if isPlatformOwner()
         || (isSignedIn()
           && request.auth.uid == uid
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['platformRole'])));
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'platformRole',
+            'hasUsedBusinessTrial',
+            'firstTrialWorkspaceId'
+          ]));
       allow delete: if isPlatformOwner();
     }
 
     // =========================================================================
+    // Collection-Group Invites Read Rule
+    // Required by Firestore Rules v2 so `collectionGroup(db, "invites")` in
+    // `src/lib/workspace-cloud.ts` (`findPendingInvitesForEmail`) can load incoming invites.
+    // =========================================================================
+    match /{path=**}/invites/{inviteId} {
+      allow read: if isPlatformOwner()
+        || (isSignedIn()
+          && request.auth.token.email != null
+          && resource.data.email == request.auth.token.email.lower());
+    }
+
+    // =========================================================================
     // Multi-Tenant Workspaces & Stores
+    // Personal workspaces may be created directly by verified users.
+    // Business workspaces MUST be created via Cloud Functions (`functions/src/provisioning.ts`)
+    // so server-side trial eligibility (`platform/trialRegistry`), pricing, and quotas cannot be bypassed.
     // =========================================================================
     match /workspaces/{workspaceId} {
       allow read: if isPlatformOwner() || isActiveMember(workspaceId);
@@ -69,9 +102,7 @@ service cloud.firestore {
         || (isVerified()
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.managedAi.enabled == false
-          && (request.resource.data.mode == 'personal'
-            || (request.resource.data.mode == 'business'
-              && request.resource.data.lifecycleStatus in ['trial', 'pending_payment'])));
+          && request.resource.data.mode == 'personal');
       // Store owners/admins may update operational settings & notification prefs,
       // but ONLY Platform Owner (or Admin SDK Functions) can modify mode, lifecycleStatus,
       // managedAi, quotas, supportBanner, ownerUid, featureFlags, block metadata, or base billing plan/fees.
@@ -95,59 +126,99 @@ service cloud.firestore {
             || request.resource.data.billing.diff(resource.data.billing).affectedKeys().hasOnly(['billingEmail'])));
       allow delete: if isPlatformOwner();
 
+      // Team members: store_admin can manage non-owner staff, but can NEVER create,
+      // promote, modify, or delete a `store_owner` (prevents billing privilege escalation).
       match /members/{memberUid} {
         allow read: if isPlatformOwner() || isActiveMember(workspaceId);
         allow create: if isPlatformOwner()
-          || (isVerified() && request.auth.uid == memberUid && get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid)
           || (isVerified()
             && request.auth.uid == memberUid
+            && get(workspacePath(workspaceId)).data.ownerUid == request.auth.uid
+            && request.resource.data.role == 'store_owner')
+          || (isVerified()
+            && request.auth.uid == memberUid
+            && request.auth.token.email != null
+            && request.resource.data.status == 'active'
             && request.resource.data.inviteId is string
             && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId))
             && get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.status == 'pending'
-            && get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.email == request.auth.token.email.lower()
+            && (!('expiresAt' in get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data)
+              || get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.expiresAt > request.time.toMillis())
             && request.resource.data.role == get(/databases/$(database)/documents/workspaces/$(workspaceId)/invites/$(request.resource.data.inviteId)).data.role)
-          || (isVerified() && isStoreAdminOrOwner(workspaceId));
-        allow update, delete: if isPlatformOwner()
-          || (isVerified() && isStoreAdminOrOwner(workspaceId) && resource.data.role != 'store_owner');
+          || (isVerified()
+            && isStoreAdminOrOwner(workspaceId)
+            && request.resource.data.role != 'store_owner');
+        allow update: if isPlatformOwner()
+          || (isVerified()
+            && isStoreAdminOrOwner(workspaceId)
+            && resource.data.role != 'store_owner'
+            && request.resource.data.role != 'store_owner');
+        allow delete: if isPlatformOwner()
+          || (isVerified()
+            && isStoreAdminOrOwner(workspaceId)
+            && resource.data.role != 'store_owner');
       }
 
+      // Team invites: invitees can only flip `status` from pending -> accepted on an unexpired invite.
       match /invites/{inviteId} {
         allow read: if isPlatformOwner()
           || isActiveMember(workspaceId)
-          || (isSignedIn() && request.auth.token.email != null && resource.data.email == request.auth.token.email);
-        allow create, delete: if isPlatformOwner()
+          || (isSignedIn() && request.auth.token.email != null && resource.data.email == request.auth.token.email.lower());
+        allow create: if isPlatformOwner()
+          || (isVerified()
+            && isStoreAdminOrOwner(workspaceId)
+            && request.resource.data.role != 'store_owner');
+        allow delete: if isPlatformOwner()
           || (isVerified() && isStoreAdminOrOwner(workspaceId));
         allow update: if isPlatformOwner()
-          || (isVerified() && isStoreAdminOrOwner(workspaceId))
+          || (isVerified()
+            && isStoreAdminOrOwner(workspaceId)
+            && request.resource.data.role != 'store_owner')
           || (isVerified()
             && request.auth.token.email != null
-            && resource.data.email == request.auth.token.email
+            && resource.data.email == request.auth.token.email.lower()
             && resource.data.status == 'pending'
+            && (!('expiresAt' in resource.data) || resource.data.expiresAt > request.time.toMillis())
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
             && request.resource.data.status == 'accepted');
       }
 
+      // Billing invoices: read by store admins/owners (`fetchWorkspaceInvoices` in `src/lib/workspace-cloud.ts`);
+      // written by Platform Owner or Admin SDK (`functions/src/billing.ts`, `functions/src/stripe.ts`).
       match /invoices/{invoiceId} {
         allow read: if isPlatformOwner() || isStoreAdminOrOwner(workspaceId);
         allow create, update, delete: if isPlatformOwner();
       }
 
+      // Managed AI monthly quota & token usage: read by store admins/owners (`fetchWorkspaceAiUsage` in
+      // `src/lib/workspace-cloud.ts`); written exclusively by Admin SDK (`functions/src/managed-ai.ts`).
       match /aiUsage/{monthId} {
         allow read: if isPlatformOwner() || isStoreAdminOrOwner(workspaceId);
         allow write: if isPlatformOwner();
       }
 
+      // Pre-computed monthly P&L / GST rollups: read by active members for 12-month reports;
+      // written exclusively by Admin SDK triggers (`functions/src/rollups.ts`).
       match /monthlyAggregates/{monthId} {
         allow read: if isPlatformOwner() || isActiveMember(workspaceId);
         allow write: if isPlatformOwner();
       }
 
+      // Append-only workspace audit trail: written by verified active members (`appendAuditLog` in `src/lib/workspace-cloud.ts`)
+      // and Admin SDK (`provisioning.ts`, `stripe.ts`), read by store admins/owners; immutable once written.
       match /auditLogs/{logId} {
         allow read: if isPlatformOwner() || isStoreAdminOrOwner(workspaceId);
-        allow create: if isPlatformOwner() || isActiveMember(workspaceId);
+        allow create: if isPlatformOwner()
+          || (isVerified()
+            && isActiveMember(workspaceId)
+            && request.resource.data.actorUid == request.auth.uid);
         allow update, delete: if false;
       }
 
-      // Operational subcollections (scalable per-record docs)
+      // Operational subcollections (scalable per-record docs): read/written by `loadWorkspaceAppData` and
+      // `pushWorkspaceAppData` in `src/lib/workspace-cloud.ts`; record deletes require `store_owner`/`store_admin`
+      // except `stockMovements`, which `staff`/`manager` must replace when editing itemized sales or stock restocks.
       match /{subcollection}/{docId} {
         allow read: if subcollection in [
           'meta', 'accounts', 'categories', 'products', 'shops',
@@ -165,34 +236,46 @@ service cloud.firestore {
           'meta', 'accounts', 'categories', 'products', 'shops',
           'frequentPayments', 'savingsRecords', 'incomes', 'goals',
           'expenses', 'sales', 'stockMovements', 'dailyCloses'
-        ] && (isPlatformOwner() || (canWriteLedger(workspaceId) && isStoreAdminOrOwner(workspaceId)));
+        ] && (
+          isPlatformOwner()
+          || (canWriteLedger(workspaceId) && isStoreAdminOrOwner(workspaceId))
+          || (subcollection == 'stockMovements' && canWriteLedger(workspaceId))
+        );
       }
     }
 
     // =========================================================================
     // Platform Configuration, Email Logs & Support Tickets
     // =========================================================================
+    // Public pricing plans & signup policy (`loadPlatformConfig` in `src/lib/workspace-cloud.ts`);
+    // edits restricted to Platform Owner (`savePlatformConfig`).
     match /platform/config {
       allow read: if true;
       allow write: if isPlatformOwner();
     }
 
+    // Resend delivery logs written by `functions/src/email.ts` and read by `fetchPlatformEmailLogs`.
     match /platform/emailLogs/entries/{logId} {
       allow read, write: if isPlatformOwner();
     }
 
+    // Platform Owner private CRM notes (`fetchWorkspaceAdminNote` / `saveWorkspaceAdminNote`).
     match /platform/workspaceNotes/entries/{workspaceId} {
       allow read, write: if isPlatformOwner();
     }
 
+    // Stripe webhook idempotency claims written by Admin SDK (`functions/src/stripe.ts`).
     match /platform/stripeEvents/entries/{eventId} {
       allow read, write: if isPlatformOwner();
     }
 
+    // Server-side normalized email hash registry preventing duplicate 30-day free trials (`functions/src/provisioning.ts`).
     match /platform/trialRegistry/entries/{entryId} {
       allow read, write: if isPlatformOwner();
     }
 
+    // Client support tickets created via `submitSupportTicket` (`functions/src/billing.ts`) or `createSupportTicketDirect`;
+    // readable by the submitting user or Platform Owner (`fetchPlatformSupportTickets` / `updateSupportTicketStatus`).
     match /platform/supportTickets/entries/{ticketId} {
       allow read: if isPlatformOwner()
         || (isSignedIn() && resource.data.userUid == request.auth.uid);
@@ -202,6 +285,8 @@ service cloud.firestore {
 
     // =========================================================================
     // Legacy End-to-End Encrypted Private Sync Links (Preserved for Back-Compat)
+    // Connected to `src/lib/cloud.ts`: capability-keyed by 64-char SHA-256 hex `databaseId`
+    // with strict payload schema and size bounds.
     // =========================================================================
     match /privateDatabases/{databaseId}/records/{recordId} {
       allow read, delete: if databaseId.matches('^[a-f0-9]{64}$');
@@ -213,6 +298,7 @@ service cloud.firestore {
         && request.resource.data.payload.size() <= 900000;
     }
 
+    // Default-deny fallback for any unmatched Firestore document path.
     match /{document=**} { allow read, write: if false; }
   }
 }

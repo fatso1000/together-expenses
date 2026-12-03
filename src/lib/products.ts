@@ -1,6 +1,15 @@
+/**
+ * Product catalog normalization, unit-price comparison, fuzzy matching, and price history.
+ *
+ * Connected to:
+ * - Used by `src/lib/storage.ts`, `src/lib/purchases.ts`, `src/lib/receipt.ts`,
+ *   `src/lib/price-tag.ts`, `src/lib/demo-data.ts`, `src/lib/onboarding.ts`, and `ProductsView.vue`.
+ * - Uses `lineTotal` from `src/lib/purchases.ts` and `Product`/`Unit` from `src/lib/types.ts`.
+ */
 import type { Expense, Product, PurchaseItem, Unit } from "@/lib/types";
 import { lineTotal } from "@/lib/purchases";
 
+// Base unit conversion factors within each measurement family (kg, L, m, count).
 export const units: {
   value: Unit;
   label: string;
@@ -27,7 +36,12 @@ export function normalizeName(value: string): string {
     .replace(/\s+/g, " ");
 }
 export function productId(title: string): string {
-  return `product-${encodeURIComponent(normalizeName(title))}`;
+  const normalized = normalizeName(title);
+  // Fall back to a unique suffix for symbol/emoji-only titles so distinct products never collide on `"product-"`.
+  if (!normalized) {
+    return `product-${crypto.randomUUID()}`;
+  }
+  return `product-${encodeURIComponent(normalized)}`;
 }
 export function findProduct(
   products: Product[],
@@ -87,7 +101,7 @@ export function normalizedPrice(item: PurchaseItem) {
     length: "m",
   };
   return {
-    amount: lineTotal(item) / quantity,
+    amount: Number.isFinite(quantity) && quantity > 0 ? lineTotal(item) / quantity : 0,
     family: unit.family,
     label: labels[unit.family],
   };

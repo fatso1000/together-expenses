@@ -1,3 +1,8 @@
+/**
+ * Playwright test fixture providing `app` helpers for deterministic storage seeding,
+ * theme/locale setup, network stubbing (Frankfurter FX, Ollama), and hash-route navigation.
+ * Connects to `src/main.ts` hash routes (`/#/...`) and `localStorage` keys from `src/lib/storage.ts`.
+ */
 import { test as base, expect, type Page } from "@playwright/test";
 import { createMockAppData } from "./test-data";
 import type { AppData } from "@/lib/types";

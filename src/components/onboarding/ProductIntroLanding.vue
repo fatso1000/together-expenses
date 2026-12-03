@@ -428,6 +428,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Public marketing & product introduction landing page shown to unauthenticated or pre-onboarding visitors from `App.vue`.
+ * Composes `IntroHeroPreview.vue`, `IntroShopShowcase.vue`, `IntroFeatureBento.vue`, pricing tiers, and FAQ.
+ * Connects to `useAuth`, `useExpenses` (`launchBusinessSandboxDemo`), `useWorkspace` (`enabledPricingPlans`), and `src/lib/saas-types.ts`.
+ */
 import { computed, shallowRef } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -464,6 +469,7 @@ import {
 import { money } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
 
+// --- Props & Stores ---
 defineProps<{
   backgroundStyle: Record<string, string>;
 }>();
@@ -474,6 +480,7 @@ const workspace = useWorkspace();
 const router = useRouter();
 const { t, locale, toggleLocale } = useI18n();
 
+// --- Pricing Plans & Static Marketing Content ---
 const pricingInterval = shallowRef<BillingInterval>("month");
 const intervalOptions = computed(() => [
   { value: "month" as const, label: t("billing.monthlyOption") },
@@ -504,15 +511,6 @@ const faqItems = [
   { qKey: "intro.faq4Q", aKey: "intro.faq4A" },
 ] as const;
 
-async function tryLiveBusinessDemo() {
-  await store.launchBusinessSandboxDemo("Kauri Corner Café");
-  await router.replace("/");
-}
-
-function startBusinessTrial() {
-  void router.push({ path: "/onboarding", query: { mode: "business" } });
-}
-
 const trustPillars = [
   {
     icon: Lock,
@@ -527,6 +525,17 @@ const trustPillars = [
     titleKey: "intro.pillar3Title",
   },
 ] as const;
+
+// --- Landing Navigation & Demo Launch ---
+async function tryLiveBusinessDemo() {
+  // Boots an interactive local-only NZ café sandbox without touching cloud billing or auth.
+  await store.launchBusinessSandboxDemo("Kauri Corner Café");
+  await router.replace("/");
+}
+
+function startBusinessTrial() {
+  void router.push({ path: "/onboarding", query: { mode: "business" } });
+}
 
 function goToOnboarding(view?: "connect") {
   if (view === "connect") {

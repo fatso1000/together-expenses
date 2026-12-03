@@ -1,3 +1,11 @@
+/**
+ * Zero-login local guest auth provider used when `VITE_ENABLE_AUTH` is unset or false.
+ * Persists a stable local device UID in `localStorage` with zero network calls.
+ *
+ * Connected to:
+ * - Instantiated by `src/lib/auth/index.ts` and used as the fallback user in
+ *   `firebase-auth-template.ts` and `src/stores/auth.ts`.
+ */
 import type {
   AuthProviderAdapter,
   AuthUser,

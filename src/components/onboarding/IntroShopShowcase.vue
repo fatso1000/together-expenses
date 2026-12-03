@@ -282,6 +282,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Interactive 3-tab product showcase (Counter POS, Stock Ledger, NZ 15% GST) inside `ProductIntroLanding.vue`.
+ * Auto-rotates tabs until the visitor interacts, and emits `try-demo` to launch the local NZ café sandbox.
+ * Connects to `useI18n` (`src/lib/i18n.ts`) and PrimeVue `SelectButton`/`ProgressBar`/`Tag`.
+ */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import {
   ArrowRight,

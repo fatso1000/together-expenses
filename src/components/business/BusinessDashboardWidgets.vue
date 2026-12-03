@@ -369,11 +369,13 @@
                 {{ money(sale.amount, "NZD") }}
               </strong>
               <Button
+                v-if="!workspace.isWriteBlocked"
                 type="button"
                 severity="success"
                 variant="outlined"
                 size="small"
-                @click="store.markSalePaid(sale.id)"
+                :disabled="markingPaidSaleId === sale.id"
+                @click="handleMarkSalePaid(sale.id)"
               >
                 {{ t("business.sales.markPaid") }}
               </Button>
@@ -435,7 +437,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+/**
+ * Configurable widget stack for Business mode dashboards: quick POS actions,
+ * today's sales vs. break-even, monthly P&L, account balances, NZ GST reserve,
+ * low-stock alerts, unpaid tabs, recent sales, and fixed overhead.
+ *
+ * Connected to:
+ * - Rendered by `Dashboard.vue` when `store.isBusinessMode` is true.
+ * - Widget order/visibility comes from `useUiPreferences().visibleWidgets` (`src/stores/ui-preferences.ts`).
+ * - Reads KPIs and triggers drawers via `useExpenses` (`src/stores/expenses.ts`).
+ */
+import { computed, shallowRef } from "vue";
 import { RouterLink } from "vue-router";
 import {
   ArrowLeftRight,
@@ -454,14 +466,29 @@ import ProgressBar from "primevue/progressbar";
 import Tag from "primevue/tag";
 import RectangleButton from "@/components/inputs/RectangleButton.vue";
 import FrequentPayments from "@/components/FrequentPayments.vue";
-import { useExpenses } from "@/stores/expenses";
+import { friendlyError, useExpenses } from "@/stores/expenses";
+import { useWorkspace } from "@/stores/workspace";
 import { useUiPreferences } from "@/stores/ui-preferences";
 import { money } from "@/lib/finance";
 import { useI18n } from "@/lib/i18n";
 
 const store = useExpenses();
+const workspace = useWorkspace();
 const ui = useUiPreferences();
 const { t } = useI18n();
+const markingPaidSaleId = shallowRef<string | null>(null);
+
+async function handleMarkSalePaid(saleId: string) {
+  if (markingPaidSaleId.value) return;
+  markingPaidSaleId.value = saleId;
+  try {
+    await store.markSalePaid(saleId);
+  } catch (reason) {
+    store.error = friendlyError(reason);
+  } finally {
+    markingPaidSaleId.value = null;
+  }
+}
 
 const breakEvenPercent = computed<number | null>(() => {
   const target = store.dailyBreakEven.dailyRevenueTargetCents;

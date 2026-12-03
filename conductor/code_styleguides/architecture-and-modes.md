@@ -54,11 +54,11 @@
 
 ---
 
-## 6. Auth Boundary Template (Zero Login Today)
+## 6. Auth Boundary & Multi-Tenant Workspaces
 
 - All identity state flows through `src/lib/auth/` and `src/stores/auth.ts`.
-- Today (`VITE_ENABLE_AUTH` unset or `false`), `LocalGuestAuthProvider` supplies an offline guest identity with zero network calls or login walls.
-- Future Firebase Authentication plugs into `FirebaseAuthProviderTemplate` behind `VITE_ENABLE_AUTH=true` without modifying ledger components or business math.
+- **Production (`VITE_ENABLE_AUTH=true`):** `FirebaseAuthProviderTemplate` handles Email/Password sign-up (with email verification), Google Sign-In, and password resets. Authenticated users own or join multi-tenant Firestore workspaces (`src/stores/workspace.ts` → `src/lib/workspace-cloud.ts`), with a **Personal** workspace or one or more **Business** workspaces.
+- **Local / Test Fallback (`VITE_ENABLE_AUTH` unset or `false`):** `LocalGuestAuthProvider` supplies an offline guest identity with zero network calls for local-only development and automated tests. Legacy E2EE passphrase sync (`src/lib/cloud.ts`) remains supported for local-only device links.
 
 ---
 

@@ -16,6 +16,14 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Weekly spending bar chart grouping a month's expenses into 7-day buckets.
+ *
+ * Connected to:
+ * - Rendered on `Dashboard.vue` and `Reports.vue`.
+ * - Uses `total` (`src/lib/finance.ts`), `CHART_PALETTE` / `baseTooltipOptions` (`src/lib/charts.ts`),
+ *   and `useExpenses().displayMoney`.
+ */
 import { computed } from "vue";
 import { Bar } from "vue-chartjs";
 import type { ChartData, ChartOptions } from "chart.js";

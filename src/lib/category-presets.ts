@@ -1,3 +1,10 @@
+/**
+ * Curated Lucide icon options and hex color swatches for custom expense categories.
+ *
+ * Connected to:
+ * - Used by `SettingsCategoriesView.vue` and category icon pickers; matched against
+ *   `CategoryDefinition.icon` / `.color` in `src/lib/types.ts` and `src/lib/modes.ts`.
+ */
 import type { Component } from "vue";
 import {
   Tag as TagIcon,

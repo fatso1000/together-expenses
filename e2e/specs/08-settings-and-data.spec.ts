@@ -1,3 +1,8 @@
+/**
+ * E2E spec for Settings & Data management (`/#/settings` → `src/views/Settings.vue` in
+ * `src/main.ts`): baseline account balances, USD-to-NZD rate conversion, custom category
+ * creation, JSON backup export/restore, and clearing all expenses.
+ */
 import { test, expect } from "../fixtures/base.fixture";
 import { SettingsPage } from "../pages/SettingsPage";
 import { createMockAppData } from "../fixtures/test-data";

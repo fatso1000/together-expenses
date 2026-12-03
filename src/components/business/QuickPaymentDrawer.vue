@@ -219,6 +219,15 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * Fast-entry slide-over drawer for recording ad-hoc or preset money-out
+ * overhead payments and money-in customer/sale receipts.
+ *
+ * Connected to:
+ * - Rendered globally in `App.vue`, controlled by `store.quickPaymentOpen`.
+ * - Dispatches `saveSale`, `markSalePaid`, `logFrequentPaymentAsExpense`, or `saveExpense`
+ *   on `useExpenses` (`src/stores/expenses.ts`).
+ */
 import { computed, shallowRef, watch } from "vue";
 import { ArrowDownLeft, ArrowUpRight, Check } from "lucide-vue-next";
 import Button from "primevue/button";
@@ -378,6 +387,7 @@ function inferPaymentMethod(accId: AccountId): PaymentMethod {
 }
 
 async function submit(keepOpen: boolean) {
+  if (busy.value) return;
   failure.value = "";
   busy.value = true;
   try {
@@ -388,6 +398,7 @@ async function submit(keepOpen: boolean) {
         await store.markSalePaid(
           selectedSaleId.value,
           inferPaymentMethod(accountId.value),
+          accountId.value,
         );
       } else {
         await store.saveSale({

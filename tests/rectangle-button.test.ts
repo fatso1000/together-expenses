@@ -1,3 +1,8 @@
+/**
+ * Source-text UI governance tests for `src/components/inputs/RectangleButton.vue`.
+ * Ensures `RectangleButton` wraps PrimeVue `<Button>`, exposes `label`/`icon`/`iconPos` props
+ * and slots, and enforces rectangular styling without `rounded-full` or CSS transition effects.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
